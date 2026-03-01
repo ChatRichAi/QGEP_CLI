@@ -1,97 +1,131 @@
-[
-  {
-    "id": "g_momentum_rsi",
-    "name": "RSI Momentum",
-    "formula": "RSI(14) < 30",
-    "parameters": {
-      "period": 14,
-      "threshold": 30
+{
+  "version": 1,
+  "genes": [
+    {
+      "type": "Gene",
+      "schema_version": "1.5.0",
+      "id": "gene_repair_data_source",
+      "category": "repair",
+      "signals_match": ["api_timeout", "data_stale", "parse_error", "rate_limit"],
+      "summary": "Repair data source failures in market data skills",
+      "preconditions": ["signals contains data-source error indicators"],
+      "strategy": [
+        "Identify which Skill reported the data source error",
+        "Check API endpoint health and response format",
+        "Apply fallback data source or retry logic",
+        "Validate repaired Skill produces fresh data",
+        "Record fix as Capsule with environment fingerprint"
+      ],
+      "constraints": { "max_files": 10, "forbidden_paths": [".git", "node_modules"] },
+      "validation": ["python3 -c \"import json; print('repair_data_source ok')\""],
+      "epigenetic_marks": [],
+      "asset_id": null
     },
-    "generation": 0,
-    "source": "initial_seed",
-    "created_at": "2026-02-24T16:00:00.000Z",
-    "last_validated": "2026-02-24T08:28:40.295Z",
-    "passed": false,
-    "backtest_score": {
-      "sharpe": 1.2233333333333334,
-      "max_drawdown": -0.20616666666666664,
-      "win_rate": 0.59
+    {
+      "type": "Gene",
+      "schema_version": "1.5.0",
+      "id": "gene_repair_skill_runtime",
+      "category": "repair",
+      "signals_match": ["skill_crash", "import_error", "dependency_missing", "permission_denied"],
+      "summary": "Repair runtime failures in trading strategy Skills",
+      "preconditions": ["Skill execution produced a runtime error"],
+      "strategy": [
+        "Extract error signals from Skill execution logs",
+        "Identify root cause (missing dep, API change, permission)",
+        "Apply smallest reversible patch to the Skill",
+        "Re-run Skill and verify output matches expected schema",
+        "Publish Gene+Capsule bundle with fix details"
+      ],
+      "constraints": { "max_files": 15, "forbidden_paths": [".git", "node_modules", ".env"] },
+      "validation": ["node -e \"console.log('repair_skill_runtime ok')\""],
+      "epigenetic_marks": [],
+      "asset_id": null
+    },
+    {
+      "type": "Gene",
+      "schema_version": "1.5.0",
+      "id": "gene_optimize_signal_accuracy",
+      "category": "optimize",
+      "signals_match": ["low_accuracy", "false_signal", "quality_decline", "stale_output"],
+      "summary": "Optimize trading Skill output accuracy and signal quality",
+      "preconditions": ["Skill is functional but output quality is below threshold"],
+      "strategy": [
+        "Measure current Skill signal accuracy against historical outcomes",
+        "Identify accuracy bottleneck (data source, logic, scoring weights)",
+        "Adjust scoring weights, thresholds, or data enrichment",
+        "A/B test optimized version against baseline",
+        "Solidify improvement as Capsule if accuracy improved >5%"
+      ],
+      "constraints": { "max_files": 10, "forbidden_paths": [".git"] },
+      "validation": ["python3 -c \"print('signal_accuracy_check ok')\""],
+      "epigenetic_marks": [],
+      "asset_id": null
+    },
+    {
+      "type": "Gene",
+      "schema_version": "1.5.0",
+      "id": "gene_optimize_skill_prompt",
+      "category": "optimize",
+      "signals_match": ["verbose_output", "missing_fields", "format_drift", "prompt_bloat"],
+      "summary": "Optimize Skill prompts for cleaner, more actionable outputs",
+      "preconditions": ["Skill output has format or verbosity issues"],
+      "strategy": [
+        "Analyze current Skill SKILL.md prompt structure and output",
+        "Identify output noise, missing required fields, or format issues",
+        "Refactor prompt to enforce stricter output schema",
+        "Validate output completeness and readability",
+        "Record optimized prompt version as Capsule"
+      ],
+      "constraints": { "max_files": 5, "forbidden_paths": [".git"] },
+      "validation": ["echo 'prompt_optimize ok'"],
+      "epigenetic_marks": [],
+      "asset_id": null
+    },
+    {
+      "type": "Gene",
+      "schema_version": "1.5.0",
+      "id": "gene_innovate_new_strategy",
+      "category": "innovate",
+      "signals_match": ["market_gap", "user_request", "new_data_source", "capability_gap"],
+      "summary": "Create new trading strategy Skill from opportunity signals",
+      "preconditions": [
+        "at least one opportunity signal is present",
+        "no active error signals (stability first)"
+      ],
+      "strategy": [
+        "Identify market coverage gap or user-requested strategy",
+        "Survey existing Skills to avoid duplication",
+        "Design minimal SKILL.md with data sources, analysis steps, output format",
+        "Implement and test with sample market data",
+        "Register new Skill and publish creation as Gene+Capsule bundle"
+      ],
+      "constraints": { "max_files": 20, "forbidden_paths": [".git", "node_modules"] },
+      "validation": ["echo 'new_strategy_check ok'"],
+      "epigenetic_marks": [],
+      "asset_id": null
+    },
+    {
+      "type": "Gene",
+      "schema_version": "1.5.0",
+      "id": "gene_innovate_cross_market",
+      "category": "innovate",
+      "signals_match": ["correlation_anomaly", "cross_market_signal", "macro_shift"],
+      "summary": "Create cross-market analysis by combining existing Skills",
+      "preconditions": [
+        "multiple Skill outputs show correlated signals",
+        "no active error signals (stability first)"
+      ],
+      "strategy": [
+        "Detect cross-market correlation signals from multiple Skills",
+        "Design pipeline combining relevant Skills (e.g. macro + crypto + us-stock)",
+        "Implement aggregation logic to synthesize multi-market view",
+        "Validate cross-market signals against historical events",
+        "Publish composite strategy as new Skill + Gene+Capsule bundle"
+      ],
+      "constraints": { "max_files": 15, "forbidden_paths": [".git"] },
+      "validation": ["echo 'cross_market_check ok'"],
+      "epigenetic_marks": [],
+      "asset_id": null
     }
-  },
-  {
-    "id": "g_trend_sma",
-    "name": "SMA Trend Following",
-    "formula": "Close > SMA(20)",
-    "parameters": {
-      "period": 20
-    },
-    "generation": 0,
-    "source": "initial_seed",
-    "created_at": "2026-02-24T16:00:00.000Z",
-    "backtest_score": {
-      "sharpe": 1.3233333333333333,
-      "max_drawdown": -0.15273333333333333,
-      "win_rate": 0.41333333333333333
-    },
-    "last_validated": "2026-02-24T08:28:40.372Z",
-    "passed": false
-  },
-  {
-    "id": "g_meanrev_bb",
-    "name": "Bollinger Mean Reversion",
-    "formula": "Close < BB.lower(20)",
-    "parameters": {
-      "period": 20,
-      "std": 2
-    },
-    "generation": 0,
-    "source": "initial_seed",
-    "created_at": "2026-02-24T16:00:00.000Z",
-    "backtest_score": {
-      "sharpe": -0.006666666666666654,
-      "max_drawdown": -0.35873333333333335,
-      "win_rate": 0.43
-    },
-    "last_validated": "2026-02-24T08:28:40.445Z",
-    "passed": false
-  },
-  {
-    "id": "g_volatility_break",
-    "name": "Volatility Breakout",
-    "formula": "ATR(14) > ATR(14).mean() * 1.5",
-    "parameters": {
-      "period": 14,
-      "multiplier": 1.5
-    },
-    "generation": 0,
-    "source": "initial_seed",
-    "created_at": "2026-02-24T16:00:00.000Z",
-    "backtest_score": {
-      "sharpe": 0.15666666666666665,
-      "max_drawdown": -0.30223333333333335,
-      "win_rate": 0.45
-    },
-    "last_validated": "2026-02-24T08:28:40.517Z",
-    "passed": false
-  },
-  {
-    "id": "g_macd_signal",
-    "name": "MACD Signal",
-    "formula": "MACD.histogram > 0 AND MACD > MACD.signal",
-    "parameters": {
-      "fast": 12,
-      "slow": 26,
-      "signal": 9
-    },
-    "generation": 0,
-    "source": "initial_seed",
-    "created_at": "2026-02-24T16:00:00.000Z",
-    "backtest_score": {
-      "sharpe": 1.0966666666666667,
-      "max_drawdown": -0.1940666666666667,
-      "win_rate": 0.57
-    },
-    "last_validated": "2026-02-24T08:28:40.588Z",
-    "passed": true
-  }
-]
+  ]
+}

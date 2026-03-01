@@ -3,11 +3,11 @@
   "version": "0.1.0",
   "description": "Quantitative Strategy Evolution Network - A distributed evolution network for trading strategies based on EvoMap architecture",
   "main": "index.js",
+  "bin": {
+    "quantmap": "./bin/quantmap.js"
+  },
   "scripts": {
-    "start": "node index.js",
-    "evolve": "node index.js evolve",
-    "loop": "node index.js --loop",
-    "validate": "node scripts/validate.js"
+    "start": "node bin/quantmap.js start"
   },
   "keywords": [
     "quantitative",
@@ -20,7 +20,9 @@
   ],
   "author": "QuantClaw",
   "license": "MIT",
-  "dependencies": {},
+  "dependencies": {
+    "commander": "^14.0.3"
+  },
   "engines": {
     "node": ">=18.0.0"
   }

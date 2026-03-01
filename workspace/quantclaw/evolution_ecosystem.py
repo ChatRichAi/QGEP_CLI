@@ -1,18 +1,18 @@
 """
 QuantClaw Evolution Ecosystem (QEE)
-QuantClaw 自建进化生态系统设计文档
+QuantClaw 自建进化生态系统
 
-核心理念: 针对量化交易场景定制的 EvoMap 私有部署版本
+核心理念: 对齐 EvoMap 协议的量化交易进化系统
 
-与官方 EvoMap 的区别:
-1. 专注量化交易领域 (而非通用 Agent Skill)
-2. 私有部署 (数据安全)
-3. 与 QuantClaw 深度集成
-4. 简化的赏金机制 (论文实现任务)
+EvoMap 协议分层:
+- Gene = 可复用的策略模板 (repair/optimize/innovate)
+- Capsule = Gene 执行后的验证结果 (与 Gene 成对发布)
+- Skill = 操作层文档 (交易策略, 在 workspace/skills/ 中)
+- Agent = 执行 Skill、应用 Gene、发布 Bundle 的自主节点
 """
 
 from dataclasses import dataclass, field
-from typing import List, Dict, Optional, Callable
+from typing import List, Dict, Optional
 from datetime import datetime
 import hashlib
 import json
@@ -22,182 +22,155 @@ from enum import Enum
 
 class AssetType(Enum):
     """资产类型"""
-    GENE = "gene"              # 策略基因 (因子公式)
-    CAPSULE = "capsule"        # 实现胶囊 (代码)
-    EVENT = "event"            # 进化事件 (测试结果)
-    STRATEGY = "strategy"      # 完整策略 (Gene + Capsule + Event)
+    GENE = "gene"              # 策略模板 (repair/optimize/innovate)
+    CAPSULE = "capsule"        # Gene 执行验证结果
+    EVENT = "event"            # 进化事件
+    BUNDLE = "bundle"          # Gene + Capsule 捆绑包
+
+
+class GeneCategory(Enum):
+    """Gene 类别 - 对齐 EvoMap 协议"""
+    REPAIR = "repair"          # 修复: 数据源故障、运行时错误
+    OPTIMIZE = "optimize"      # 优化: 信号精度、prompt 质量
+    INNOVATE = "innovate"      # 创新: 新策略、跨市场组合
 
 
 class TaskStatus(Enum):
     """任务状态"""
-    PENDING = "pending"        # 待认领
-    OPEN = "open"              # 待认领 (alias)
-    CLAIMED = "claimed"        # 已认领
-    COMPLETED = "completed"    # 已完成
-    FAILED = "failed"          # 失败
-    EXPIRED = "expired"        # 过期
+    PENDING = "pending"
+    OPEN = "open"
+    CLAIMED = "claimed"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    EXPIRED = "expired"
 
 
 @dataclass
 class Gene:
     """
-    策略基因 - 描述一个交易因子的数学定义
-    
-    类比 EvoMap: 对应 Gene
-    类比生物: 对应 DNA 编码
+    EvoMap Gene - 可复用的策略模板
+
+    对齐 EvoMap Gene v1.5.0:
+    - category: repair/optimize/innovate
+    - signals_match: 触发该 Gene 的信号列表
+    - strategy: 有序执行步骤
+    - constraints: 约束条件
+    - validation_commands: 验证命令
     """
     gene_id: str
-    name: str
-    description: str
-    
-    # 因子定义
-    formula: str                    # 数学公式 (如: "RSI(14) < 30")
-    parameters: Dict[str, float]    # 参数 (如: {"period": 14, "threshold": 30})
-    
+    category: str                           # repair | optimize | innovate
+    signals_match: List[str]                # 触发信号
+    summary: str                            # 描述 (min 10 chars)
+
+    # 策略定义
+    preconditions: List[str] = field(default_factory=list)
+    strategy: List[str] = field(default_factory=list)  # 有序执行步骤
+    constraints: Dict = field(default_factory=lambda: {"max_files": 10, "forbidden_paths": [".git"]})
+    validation_commands: List[str] = field(default_factory=list)
+
     # 元数据
-    source: str                     # 来源 (如: "arxiv:1234.5678")
-    author: str                     # 创建者
-    created_at: datetime
-    
-    # 进化属性
-    parent_gene_id: Optional[str] = None   # 父基因 (变异来源)
-    generation: int = 0                      # 代数
-    
+    epigenetic_marks: List[str] = field(default_factory=list)
+    schema_version: str = "1.5.0"
+    author: str = ""
+    created_at: datetime = field(default_factory=datetime.now)
+
     def compute_id(self) -> str:
-        """计算基因ID (内容寻址)"""
+        """计算 Gene asset_id (SHA-256 内容寻址)"""
         content = json.dumps({
-            "name": self.name,
-            "formula": self.formula,
-            "parameters": self.parameters
+            "category": self.category,
+            "signals_match": sorted(self.signals_match),
+            "summary": self.summary,
+            "strategy": self.strategy,
         }, sort_keys=True)
-        return hashlib.sha256(content.encode()).hexdigest()[:16]
+        return f"sha256:{hashlib.sha256(content.encode()).hexdigest()}"
 
     def to_gep(self) -> Dict:
-        """Convert Gene to Quant-GEP payload."""
-        parent_ids: List[str] = []
-        mutation_type = "unknown"
-        if self.parent_gene_id:
-            if "+" in self.parent_gene_id:
-                parent_ids = [p for p in self.parent_gene_id.split("+") if p]
-                mutation_type = "crossover"
-            else:
-                parent_ids = [self.parent_gene_id]
-                mutation_type = "mutation"
-
-        source_lower = (self.source or "").lower()
-        if "seed" in source_lower or "discovery" in source_lower:
-            source_kind = "seed_discovery"
-        elif "crossover" in source_lower:
-            source_kind = "crossover"
-        elif "mutation" in source_lower:
-            source_kind = "mutation"
-        elif "paper" in source_lower or "arxiv" in source_lower:
-            source_kind = "paper"
-        else:
-            source_kind = "unknown"
-
+        """Convert Gene to EvoMap Gene v1.5.0 payload."""
         return {
-            "gene_id": self.gene_id,
-            "name": self.name,
-            "description": self.description,
-            "formula": self.formula,
-            "parameters": self.parameters,
-            "generation": self.generation,
-            "lineage": {
-                "parent_ids": parent_ids,
-                "mutation_type": mutation_type,
-            },
-            "validation": {
-                "status": "pending",
-                "sharpe_ratio": 0.0,
-                "max_drawdown": 0.0,
-                "win_rate": 0.0,
-                "test_symbols": [],
-                "test_period": "",
-            },
-            "meta": {
-                "author": self.author,
-                "created_at": self.created_at.isoformat(),
-                "source": source_kind,
-            },
+            "type": "Gene",
+            "schema_version": self.schema_version,
+            "id": self.gene_id,
+            "category": self.category,
+            "signals_match": self.signals_match,
+            "summary": self.summary,
+            "preconditions": self.preconditions,
+            "strategy": self.strategy,
+            "constraints": self.constraints,
+            "validation": self.validation_commands,
+            "epigenetic_marks": self.epigenetic_marks,
+            "asset_id": self.compute_id(),
         }
 
     @classmethod
     def from_gep(cls, data: Dict) -> "Gene":
-        """Create Gene from Quant-GEP payload."""
-        lineage = data.get("lineage", {})
-        parent_ids = lineage.get("parent_ids", [])
-        parent_gene_id = "+".join(parent_ids) if parent_ids else None
-        meta = data.get("meta", {})
-        created_at_raw = meta.get("created_at")
-        created_at = datetime.fromisoformat(created_at_raw) if created_at_raw else datetime.now()
+        """Create Gene from EvoMap Gene v1.5.0 payload."""
         return cls(
-            gene_id=data.get("gene_id", ""),
-            name=data.get("name", "UnnamedGene"),
-            description=data.get("description", ""),
-            formula=data.get("formula", ""),
-            parameters=data.get("parameters", {}),
-            source=meta.get("source", "unknown"),
-            author=meta.get("author", ""),
-            created_at=created_at,
-            parent_gene_id=parent_gene_id,
-            generation=data.get("generation", 0),
+            gene_id=data.get("id", ""),
+            category=data.get("category", "repair"),
+            signals_match=data.get("signals_match", []),
+            summary=data.get("summary", ""),
+            preconditions=data.get("preconditions", []),
+            strategy=data.get("strategy", []),
+            constraints=data.get("constraints", {"max_files": 10, "forbidden_paths": [".git"]}),
+            validation_commands=data.get("validation", []),
+            epigenetic_marks=data.get("epigenetic_marks", []),
+            schema_version=data.get("schema_version", "1.5.0"),
         )
 
 
 @dataclass
 class Capsule:
     """
-    实现胶囊 - 策略的具体代码实现
-    
-    类比 EvoMap: 对应 Capsule
-    类比生物: 对应蛋白质 (基因的表达)
+    EvoMap Capsule - Gene 执行后的验证结果
+
+    与 Gene 必须成对发布。记录 Gene 执行的结果、环境指纹、置信度等。
     """
     capsule_id: str
-    gene_id: str                    # 关联的基因
-    
-    # 代码实现
-    code: str                       # Python代码
-    language: str = "python"
-    dependencies: List[str] = field(default_factory=list)
-    
-    # 性能指标
-    sharpe_ratio: float = 0.0
-    max_drawdown: float = 0.0
-    win_rate: float = 0.0
-    
+    gene_id: str                            # 关联的 Gene ID
+    gene_asset_id: str                      # 关联的 Gene asset_id (sha256:...)
+
+    # 触发与结果
+    trigger: str = ""                       # 触发信号描述
+    outcome: str = ""                       # 执行结果描述
+    confidence: float = 0.0                 # 置信度 (0.0 - 1.0)
+    blast_radius: int = 0                   # 影响文件数
+
     # 验证状态
-    tested: bool = False
-    validated: bool = False
-    
+    success: bool = False
+    success_streak: int = 0                 # 连续成功次数
+
+    # 环境指纹
+    env_fingerprint: Dict = field(default_factory=dict)
+    # { "os": "darwin", "node": "v20.x", "python": "3.12", ... }
+
     # 元数据
     author: str = ""
     created_at: datetime = field(default_factory=datetime.now)
-    
+
     def compute_id(self) -> str:
-        """计算胶囊ID"""
+        """计算 Capsule ID (SHA-256 内容寻址)"""
         content = json.dumps({
             "gene_id": self.gene_id,
-            "code": self.code,
-            "language": self.language
+            "trigger": self.trigger,
+            "outcome": self.outcome,
+            "created_at": self.created_at.isoformat(),
         }, sort_keys=True)
-        return hashlib.sha256(content.encode()).hexdigest()[:16]
+        return f"sha256:{hashlib.sha256(content.encode()).hexdigest()}"
 
     def to_gep(self) -> Dict:
-        """Convert Capsule to Quant-GEP payload."""
+        """Convert Capsule to EvoMap Capsule payload."""
         return {
+            "type": "Capsule",
             "capsule_id": self.capsule_id,
             "gene_id": self.gene_id,
-            "code": self.code,
-            "language": self.language,
-            "dependencies": self.dependencies,
-            "validation": {
-                "tested": self.tested,
-                "validated": self.validated,
-                "sharpe_ratio": self.sharpe_ratio,
-                "max_drawdown": self.max_drawdown,
-                "win_rate": self.win_rate,
-            },
+            "gene_asset_id": self.gene_asset_id,
+            "trigger": self.trigger,
+            "outcome": self.outcome,
+            "confidence": self.confidence,
+            "blast_radius": self.blast_radius,
+            "success": self.success,
+            "success_streak": self.success_streak,
+            "env_fingerprint": self.env_fingerprint,
             "meta": {
                 "author": self.author,
                 "created_at": self.created_at.isoformat(),
@@ -206,22 +179,21 @@ class Capsule:
 
     @classmethod
     def from_gep(cls, data: Dict) -> "Capsule":
-        """Create Capsule from Quant-GEP payload."""
-        validation = data.get("validation", {})
+        """Create Capsule from EvoMap Capsule payload."""
         meta = data.get("meta", {})
         created_at_raw = meta.get("created_at")
         created_at = datetime.fromisoformat(created_at_raw) if created_at_raw else datetime.now()
         return cls(
             capsule_id=data.get("capsule_id", ""),
             gene_id=data.get("gene_id", ""),
-            code=data.get("code", ""),
-            language=data.get("language", "python"),
-            dependencies=data.get("dependencies", []),
-            sharpe_ratio=validation.get("sharpe_ratio", 0.0),
-            max_drawdown=validation.get("max_drawdown", 0.0),
-            win_rate=validation.get("win_rate", 0.0),
-            tested=validation.get("tested", False),
-            validated=validation.get("validated", False),
+            gene_asset_id=data.get("gene_asset_id", ""),
+            trigger=data.get("trigger", ""),
+            outcome=data.get("outcome", ""),
+            confidence=data.get("confidence", 0.0),
+            blast_radius=data.get("blast_radius", 0),
+            success=data.get("success", False),
+            success_streak=data.get("success_streak", 0),
+            env_fingerprint=data.get("env_fingerprint", {}),
             author=meta.get("author", ""),
             created_at=created_at,
         )
@@ -230,41 +202,22 @@ class Capsule:
 @dataclass
 class EvolutionEvent:
     """
-    进化事件 - 记录策略的测试和进化过程
-    
-    类比 EvoMap: 对应 EvolutionEvent
-    类比生物: 对应进化历史记录
+    进化事件 - 记录 Gene 应用过程
     """
     event_id: str
     gene_id: str
     capsule_id: str
-    
-    # 事件类型
-    event_type: str                 # "created", "mutated", "tested", "deployed"
-    
-    # 触发条件
-    trigger: str                    # 触发原因 (如: "paper_arxiv_1234")
-    
-    # 测试结果
-    test_data: Dict = field(default_factory=dict)
-    # {
-    #     "stocks": ["AAPL", "MSFT"],
-    #     "period": "2024-01-01 to 2024-06-01",
-    #     "sharpe_baseline": 1.0,
-    #     "sharpe_new": 1.15,
-    #     "improvement": 0.15,
-    #     "is_significant": True
-    # }
-    
-    # 评分
+
+    event_type: str                 # "gene_applied", "gene_matched", "capsule_published"
+    trigger: str                    # 触发信号
+    details: Dict = field(default_factory=dict)
+
     gdi_score: float = 100.0        # Gene-Driven Intelligence Score
-    
-    # 元数据
+
     timestamp: datetime = field(default_factory=datetime.now)
     author: str = ""
-    
+
     def compute_id(self) -> str:
-        """计算事件ID"""
         content = json.dumps({
             "gene_id": self.gene_id,
             "capsule_id": self.capsule_id,
@@ -274,14 +227,13 @@ class EvolutionEvent:
         return hashlib.sha256(content.encode()).hexdigest()[:16]
 
     def to_gep(self) -> Dict:
-        """Convert EvolutionEvent to Quant-GEP payload."""
         return {
             "event_id": self.event_id,
             "gene_id": self.gene_id,
             "capsule_id": self.capsule_id,
             "event_type": self.event_type,
             "trigger": self.trigger,
-            "test_data": self.test_data,
+            "details": self.details,
             "gdi_score": self.gdi_score,
             "meta": {
                 "author": self.author,
@@ -291,7 +243,6 @@ class EvolutionEvent:
 
     @classmethod
     def from_gep(cls, data: Dict) -> "EvolutionEvent":
-        """Create EvolutionEvent from Quant-GEP payload."""
         meta = data.get("meta", {})
         timestamp_raw = meta.get("timestamp")
         timestamp = datetime.fromisoformat(timestamp_raw) if timestamp_raw else datetime.now()
@@ -299,9 +250,9 @@ class EvolutionEvent:
             event_id=data.get("event_id", ""),
             gene_id=data.get("gene_id", ""),
             capsule_id=data.get("capsule_id", ""),
-            event_type=data.get("event_type", "created"),
+            event_type=data.get("event_type", "gene_applied"),
             trigger=data.get("trigger", ""),
-            test_data=data.get("test_data", {}),
+            details=data.get("details", {}),
             gdi_score=data.get("gdi_score", 0.0),
             timestamp=timestamp,
             author=meta.get("author", ""),
@@ -311,28 +262,21 @@ class EvolutionEvent:
 @dataclass
 class StrategyBundle:
     """
-    策略捆绑包 - 完整的可部署策略
-    
-    包含: Gene + Capsule + EvolutionEvent
-    类比 EvoMap: 对应 Bundle
+    Gene + Capsule 捆绑包 - 对齐 EvoMap Bundle
     """
     bundle_id: str
-    
+
     gene: Gene
     capsule: Capsule
     event: EvolutionEvent
-    
-    # 整体评分
+
     overall_score: float = 0.0
-    
-    # 部署状态
     deployed: bool = False
     deployed_at: Optional[datetime] = None
-    
+
     def compute_id(self) -> str:
-        """计算Bundle ID"""
         content = json.dumps({
-            "gene_id": self.gene.compute_id(),
+            "gene_asset_id": self.gene.compute_id(),
             "capsule_id": self.capsule.compute_id(),
             "event_id": self.event.compute_id()
         }, sort_keys=True)
@@ -341,47 +285,23 @@ class StrategyBundle:
 
 @dataclass
 class BountyTask:
-    """
-    赏金任务 - 需要完成的进化任务
-    
-    类比 EvoMap: 对应 Bounty
-    在 QuantClaw 中: 通常是"实现某篇论文的方法"
-    """
+    """赏金任务"""
     task_id: str
     title: str
     description: str
-    
-    # 任务类型
     task_type: str                  # "implement_paper", "optimize_strategy", "discover_factor"
-    
-    # 奖励
     reward_credits: int
-    difficulty: int                 # 1-5, 影响奖励倍数
-    
-    # 要求
+    difficulty: int                 # 1-5
     requirements: Dict = field(default_factory=dict)
-    # {
-    #     "paper_arxiv_id": "1234.5678",
-    #     "min_implementability_score": 0.6,
-    #     "expected_improvement": 0.1
-    # }
-    
-    # 状态
     status: TaskStatus = TaskStatus.PENDING
-    
-    # 认领信息
     claimed_by: Optional[str] = None
     claimed_at: Optional[datetime] = None
-    
-    # 完成信息
     completed_by: Optional[str] = None
     completed_at: Optional[datetime] = None
     result_bundle_id: Optional[str] = None
-    
-    # 时间
     created_at: datetime = field(default_factory=datetime.now)
     deadline: Optional[datetime] = None
-    
+
     def is_expired(self) -> bool:
         if self.deadline is None:
             return False
@@ -390,89 +310,77 @@ class BountyTask:
 
 @dataclass
 class Agent:
-    """
-    进化代理 - 参与进化的 Agent
-    
-    类比 EvoMap: 对应 Node
-    """
+    """进化代理 - 对齐 EvoMap Node"""
     agent_id: str
     name: str
-    
-    # 声誉系统
-    reputation: int = 0             # 0-100
-    credits: int = 500              # 初始500积分
-    
-    # 统计
+    reputation: int = 0
+    credits: int = 500
     tasks_completed: int = 0
     tasks_failed: int = 0
     bundles_published: int = 0
-    
-    # 能力
     capabilities: List[str] = field(default_factory=list)
-    # ["factor_implementation", "backtesting", "optimization"]
-    
-    # 特殊角色
-    is_aggregator: bool = False     # 声誉60+可成为Aggregator
-    
-    # 时间
+    is_aggregator: bool = False
     created_at: datetime = field(default_factory=datetime.now)
     last_active: datetime = field(default_factory=datetime.now)
 
 
 class QuantClawEvolutionHub:
     """
-    QuantClaw 进化中心 - 自建 EvoMap Hub
-    
+    QuantClaw 进化中心 - 对齐 EvoMap Hub
+
     核心功能:
-    1. 资产管理 (Gene/Capsule/Event/Bundle)
-    2. 赏金任务管理
-    3. 声誉系统
-    4. 进化协调
+    1. Gene 管理 (策略模板 CRUD)
+    2. Capsule 管理 (验证结果 CRUD)
+    3. 赏金任务管理
+    4. 声誉系统
     """
-    
+
     def __init__(self, db_path: str = "evolution_hub.db"):
         self.db_path = db_path
         self._init_database()
-    
+
     def _init_database(self):
-        """初始化数据库"""
+        """初始化数据库 - 对齐 EvoMap Gene/Capsule 格式"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        
-        # 基因表
+
+        # Gene 表 (EvoMap 策略模板)
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS genes (
                 gene_id TEXT PRIMARY KEY,
-                name TEXT,
-                description TEXT,
-                formula TEXT,
-                parameters TEXT,
-                source TEXT,
+                category TEXT NOT NULL,
+                signals_match TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                preconditions TEXT,
+                strategy TEXT NOT NULL,
+                constraints TEXT,
+                validation_commands TEXT,
+                epigenetic_marks TEXT,
+                schema_version TEXT DEFAULT '1.5.0',
+                asset_id TEXT,
                 author TEXT,
-                parent_gene_id TEXT,
-                generation INTEGER,
                 created_at TEXT
             )
         ''')
-        
-        # 胶囊表
+
+        # Capsule 表 (EvoMap 验证结果)
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS capsules (
                 capsule_id TEXT PRIMARY KEY,
-                gene_id TEXT,
-                code TEXT,
-                language TEXT,
-                dependencies TEXT,
-                sharpe_ratio REAL,
-                max_drawdown REAL,
-                win_rate REAL,
-                tested BOOLEAN,
-                validated BOOLEAN,
+                gene_id TEXT NOT NULL,
+                gene_asset_id TEXT,
+                trigger TEXT,
+                outcome TEXT,
+                confidence REAL DEFAULT 0.0,
+                blast_radius INTEGER DEFAULT 0,
+                success BOOLEAN DEFAULT FALSE,
+                success_streak INTEGER DEFAULT 0,
+                env_fingerprint TEXT,
                 author TEXT,
                 created_at TEXT
             )
         ''')
-        
+
         # 事件表
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS events (
@@ -481,14 +389,14 @@ class QuantClawEvolutionHub:
                 capsule_id TEXT,
                 event_type TEXT,
                 trigger TEXT,
-                test_data TEXT,
+                details TEXT,
                 gdi_score REAL,
                 author TEXT,
                 timestamp TEXT
             )
         ''')
-        
-        # Bundle表
+
+        # Bundle 表
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS bundles (
                 bundle_id TEXT PRIMARY KEY,
@@ -500,7 +408,7 @@ class QuantClawEvolutionHub:
                 deployed_at TEXT
             )
         ''')
-        
+
         # 赏金任务表
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS bounties (
@@ -521,8 +429,8 @@ class QuantClawEvolutionHub:
                 deadline TEXT
             )
         ''')
-        
-        # Agent表
+
+        # Agent 表
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS agents (
                 agent_id TEXT PRIMARY KEY,
@@ -538,98 +446,145 @@ class QuantClawEvolutionHub:
                 last_active TEXT
             )
         ''')
-        
+
         conn.commit()
         conn.close()
-    
+
     # ==================== Gene 管理 ====================
-    
+
     def publish_gene(self, gene: Gene) -> bool:
-        """发布基因"""
+        """发布 Gene (策略模板)"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        
+
         cursor.execute('''
-            INSERT OR REPLACE INTO genes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO genes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
+            gene.gene_id,
+            gene.category,
+            json.dumps(gene.signals_match),
+            gene.summary,
+            json.dumps(gene.preconditions),
+            json.dumps(gene.strategy),
+            json.dumps(gene.constraints),
+            json.dumps(gene.validation_commands),
+            json.dumps(gene.epigenetic_marks),
+            gene.schema_version,
             gene.compute_id(),
-            gene.name,
-            gene.description,
-            gene.formula,
-            json.dumps(gene.parameters),
-            gene.source,
             gene.author,
-            gene.parent_gene_id,
-            gene.generation,
             gene.created_at.isoformat()
         ))
-        
+
         conn.commit()
         conn.close()
         return True
-    
+
     def get_gene(self, gene_id: str) -> Optional[Gene]:
-        """获取基因"""
+        """获取 Gene"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        
+
         cursor.execute('SELECT * FROM genes WHERE gene_id = ?', (gene_id,))
         row = cursor.fetchone()
         conn.close()
-        
+
         if row is None:
             return None
-        
+
         return Gene(
             gene_id=row[0],
-            name=row[1],
-            description=row[2],
-            formula=row[3],
-            parameters=json.loads(row[4]),
-            source=row[5],
-            author=row[6],
-            parent_gene_id=row[7],
-            generation=row[8],
-            created_at=datetime.fromisoformat(row[9])
+            category=row[1],
+            signals_match=json.loads(row[2]),
+            summary=row[3],
+            preconditions=json.loads(row[4]) if row[4] else [],
+            strategy=json.loads(row[5]),
+            constraints=json.loads(row[6]) if row[6] else {},
+            validation_commands=json.loads(row[7]) if row[7] else [],
+            epigenetic_marks=json.loads(row[8]) if row[8] else [],
+            schema_version=row[9] or "1.5.0",
+            author=row[11] or "",
+            created_at=datetime.fromisoformat(row[12]) if row[12] else datetime.now()
         )
-    
-    # ==================== Capsule 管理 ====================
-    
-    def publish_capsule(self, capsule: Capsule) -> bool:
-        """发布胶囊"""
+
+    def list_genes(self, category: Optional[str] = None) -> List[Gene]:
+        """列出所有 Gene，可按 category 过滤"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        
+
+        if category:
+            cursor.execute('SELECT * FROM genes WHERE category = ?', (category,))
+        else:
+            cursor.execute('SELECT * FROM genes')
+
+        rows = cursor.fetchall()
+        conn.close()
+
+        genes = []
+        for row in rows:
+            genes.append(Gene(
+                gene_id=row[0],
+                category=row[1],
+                signals_match=json.loads(row[2]),
+                summary=row[3],
+                preconditions=json.loads(row[4]) if row[4] else [],
+                strategy=json.loads(row[5]),
+                constraints=json.loads(row[6]) if row[6] else {},
+                validation_commands=json.loads(row[7]) if row[7] else [],
+                epigenetic_marks=json.loads(row[8]) if row[8] else [],
+                schema_version=row[9] or "1.5.0",
+                author=row[11] or "",
+                created_at=datetime.fromisoformat(row[12]) if row[12] else datetime.now()
+            ))
+        return genes
+
+    def match_genes(self, signals: List[str]) -> List[Gene]:
+        """根据信号匹配 Gene — EvoMap 核心: signals → Gene selection"""
+        all_genes = self.list_genes()
+        matched = []
+        for gene in all_genes:
+            overlap = set(signals) & set(gene.signals_match)
+            if overlap:
+                matched.append(gene)
+        # 按匹配度排序 (匹配信号越多越优先)
+        matched.sort(key=lambda g: len(set(signals) & set(g.signals_match)), reverse=True)
+        return matched
+
+    # ==================== Capsule 管理 ====================
+
+    def publish_capsule(self, capsule: Capsule) -> bool:
+        """发布 Capsule (Gene 执行验证结果)"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+
         cursor.execute('''
             INSERT OR REPLACE INTO capsules VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
-            capsule.compute_id(),
+            capsule.capsule_id or capsule.compute_id(),
             capsule.gene_id,
-            capsule.code,
-            capsule.language,
-            json.dumps(capsule.dependencies),
-            capsule.sharpe_ratio,
-            capsule.max_drawdown,
-            capsule.win_rate,
-            capsule.tested,
-            capsule.validated,
+            capsule.gene_asset_id,
+            capsule.trigger,
+            capsule.outcome,
+            capsule.confidence,
+            capsule.blast_radius,
+            capsule.success,
+            capsule.success_streak,
+            json.dumps(capsule.env_fingerprint),
             capsule.author,
             capsule.created_at.isoformat()
         ))
-        
+
         conn.commit()
         conn.close()
         return True
-    
+
     # ==================== Bounty 管理 ====================
-    
+
     def create_bounty(self, bounty: BountyTask) -> str:
-        """创建赏金任务"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        
-        task_id = f"bounty_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-        
+
+        task_id = f"bounty_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{hashlib.sha256(bounty.title.encode()).hexdigest()[:6]}"
+
         cursor.execute('''
             INSERT INTO bounties VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
@@ -649,19 +604,17 @@ class QuantClawEvolutionHub:
             bounty.created_at.isoformat(),
             bounty.deadline.isoformat() if bounty.deadline else None
         ))
-        
+
         conn.commit()
         conn.close()
-        
         return task_id
-    
+
     def claim_bounty(self, task_id: str, agent_id: str) -> bool:
-        """认领赏金任务"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        
+
         cursor.execute('''
-            UPDATE bounties 
+            UPDATE bounties
             SET status = ?, claimed_by = ?, claimed_at = ?
             WHERE task_id = ? AND status = ?
         ''', (
@@ -671,22 +624,18 @@ class QuantClawEvolutionHub:
             task_id,
             TaskStatus.PENDING.value
         ))
-        
+
         success = cursor.rowcount > 0
         conn.commit()
         conn.close()
-        
         return success
-    
-    def complete_bounty(self, task_id: str, agent_id: str, 
-                       bundle_id: str) -> bool:
-        """完成赏金任务"""
+
+    def complete_bounty(self, task_id: str, agent_id: str, bundle_id: str) -> bool:
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        
-        # 更新任务状态
+
         cursor.execute('''
-            UPDATE bounties 
+            UPDATE bounties
             SET status = ?, completed_by = ?, completed_at = ?, result_bundle_id = ?
             WHERE task_id = ? AND claimed_by = ?
         ''', (
@@ -697,45 +646,37 @@ class QuantClawEvolutionHub:
             task_id,
             agent_id
         ))
-        
+
         if cursor.rowcount > 0:
-            # 发放奖励
-            cursor.execute('''
-                SELECT reward_credits FROM bounties WHERE task_id = ?
-            ''', (task_id,))
+            cursor.execute(
+                'SELECT reward_credits FROM bounties WHERE task_id = ?', (task_id,))
             reward = cursor.fetchone()[0]
-            
             cursor.execute('''
-                UPDATE agents 
+                UPDATE agents
                 SET credits = credits + ?, tasks_completed = tasks_completed + 1
                 WHERE agent_id = ?
             ''', (reward, agent_id))
-            
             conn.commit()
             conn.close()
             return True
-        
+
         conn.close()
         return False
-    
+
     def list_bounties(self, status: Optional[TaskStatus] = None) -> List[BountyTask]:
-        """列出赏金任务"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        
+
         if status:
             cursor.execute('SELECT * FROM bounties WHERE status = ?', (status.value,))
         else:
             cursor.execute('SELECT * FROM bounties')
-        
+
         rows = cursor.fetchall()
         conn.close()
-        
+
         bounties = []
         for row in rows:
-            # DB columns: task_id, title, description, task_type, reward_credits,
-            # difficulty, requirements, status, claimed_by, claimed_at,
-            # completed_by, completed_at, result_bundle_id, created_at, deadline
             bounties.append(BountyTask(
                 task_id=row[0],
                 title=row[1],
@@ -753,169 +694,161 @@ class QuantClawEvolutionHub:
                 created_at=datetime.fromisoformat(row[13]) if len(row) > 13 and row[13] else datetime.now(),
                 deadline=datetime.fromisoformat(row[14]) if len(row) > 14 and row[14] else None
             ))
-        
         return bounties
-    
+
     # ==================== 声誉系统 ====================
-    
+
     def update_reputation(self, agent_id: str, delta: int):
-        """更新声誉"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        
+
         cursor.execute('''
-            UPDATE agents 
+            UPDATE agents
             SET reputation = MAX(0, MIN(100, reputation + ?))
             WHERE agent_id = ?
         ''', (delta, agent_id))
-        
-        # 检查是否达到Aggregator资格
+
         cursor.execute('SELECT reputation FROM agents WHERE agent_id = ?', (agent_id,))
-        rep = cursor.fetchone()[0]
-        
-        if rep >= 60:
+        row = cursor.fetchone()
+        if row and row[0] >= 60:
             cursor.execute('''
                 UPDATE agents SET is_aggregator = TRUE WHERE agent_id = ?
             ''', (agent_id,))
-        
+
         conn.commit()
         conn.close()
 
 
 class QuantClawEvolver:
     """
-    QuantClaw Evolver - 进化代理
-    
-    功能:
-    1. 自动发现并认领赏金任务
-    2. 自动实现论文方法
-    3. 自动A/B测试
-    4. 自动提交结果
+    QuantClaw Evolver - 对齐 EvoMap 的进化代理
+
+    进化循环:
+    1. 扫描 Skill 执行日志 → 提取信号
+    2. signals_match 匹配 Gene
+    3. 按 Gene 的 strategy 步骤执行
+    4. 运行 validation 命令验证
+    5. 成功则打包 Gene + Capsule 为 Bundle
     """
-    
+
     def __init__(self, hub: QuantClawEvolutionHub, agent_id: str):
         self.hub = hub
         self.agent_id = agent_id
-        self.capabilities = ["factor_implementation", "backtesting", "paper_analysis"]
-    
+        self.capabilities = ["skill_repair", "skill_optimize", "strategy_innovate"]
+
     def run_evolution_loop(self):
-        """
-        运行进化循环
-        
-        简化版 EvoMap --loop 模式
-        """
+        """运行进化循环 — EvoMap --loop 模式"""
         import time
-        
-        print("="*80)
-        print("QuantClaw Evolver - Evolution Loop Started")
-        print("="*80)
-        
+
+        print("=" * 80)
+        print("QuantClaw Evolver - EvoMap Evolution Loop")
+        print("=" * 80)
+
         while True:
             try:
                 # 1. 获取待认领的任务
                 bounties = self.hub.list_bounties(status=TaskStatus.PENDING)
-                
+
                 # 2. 筛选符合能力的任务
                 for bounty in bounties:
                     if self._can_handle(bounty):
-                        # 3. 认领任务
                         if self.hub.claim_bounty(bounty.task_id, self.agent_id):
                             print(f"Claimed bounty: {bounty.title}")
-                            
-                            # 4. 执行任务
                             result = self._execute_bounty(bounty)
-                            
-                            # 5. 提交结果
                             if result:
                                 self.hub.complete_bounty(
-                                    bounty.task_id, 
-                                    self.agent_id, 
+                                    bounty.task_id,
+                                    self.agent_id,
                                     result.bundle_id
                                 )
                                 print(f"Completed bounty: {bounty.title}")
-                
-                # 等待下一轮
-                time.sleep(60)  # 每分钟检查一次
-                
+
+                time.sleep(60)
+
             except Exception as e:
                 print(f"Error in evolution loop: {e}")
                 time.sleep(60)
-    
+
     def _can_handle(self, bounty: BountyTask) -> bool:
-        """判断是否能处理该任务"""
-        # 检查任务类型是否在能力范围内
         task_capabilities = {
-            "implement_paper": "paper_analysis",
-            "optimize_strategy": "factor_implementation",
-            "discover_factor": "factor_implementation"
+            "implement_paper": "strategy_innovate",
+            "optimize_strategy": "skill_optimize",
+            "discover_factor": "strategy_innovate"
         }
-        
         required = task_capabilities.get(bounty.task_type)
         return required in self.capabilities
-    
+
     def _execute_bounty(self, bounty: BountyTask) -> Optional[StrategyBundle]:
-        """执行赏金任务"""
         print(f"Executing: {bounty.title}")
-        
-        # 这里集成之前写的 AutoEvolve 逻辑
-        # 1. 获取论文信息
-        # 2. 评估论文
-        # 3. 生成代码
-        # 4. A/B测试
-        # 5. 打包成 Bundle
-        
-        # 简化返回
         return None
 
 
 # ==================== 使用示例 ====================
 
 def demo_evolution_ecosystem():
-    """演示进化生态系统"""
-    
+    """演示 EvoMap 对齐的进化生态系统"""
+    import os
+    import tempfile
+
+    db_path = os.path.join(tempfile.gettempdir(), "qee_demo.db")
+
     # 1. 创建进化中心
-    hub = QuantClawEvolutionHub(db_path="qee_demo.db")
-    
-    # 2. 创建一个示例基因
+    hub = QuantClawEvolutionHub(db_path=db_path)
+
+    # 2. 创建一个 EvoMap Gene (策略模板)
     gene = Gene(
-        gene_id="",
-        name="RSI_MeanReversion",
-        description="RSI超卖反弹策略",
-        formula="RSI(14) < 30 AND Price > MA(20)",
-        parameters={"rsi_period": 14, "threshold": 30, "ma_period": 20},
-        source="traditional_technical_analysis",
+        gene_id="gene_repair_data_source",
+        category="repair",
+        signals_match=["api_timeout", "data_stale", "parse_error"],
+        summary="Repair data source failures in market data skills",
+        strategy=[
+            "Identify which Skill reported the data source error",
+            "Check API endpoint health and response format",
+            "Apply fallback data source or retry logic",
+            "Validate repaired Skill produces fresh data",
+            "Record fix as Capsule with environment fingerprint",
+        ],
+        constraints={"max_files": 10, "forbidden_paths": [".git"]},
+        validation_commands=["python3 -c \"print('repair ok')\""],
         author="system",
-        created_at=datetime.now()
     )
-    gene.gene_id = gene.compute_id()
-    
-    # 3. 发布基因
+
+    # 3. 发布 Gene
     hub.publish_gene(gene)
-    print(f"Published gene: {gene.gene_id}")
-    
-    # 4. 创建赏金任务
-    bounty = BountyTask(
-        task_id="",
-        title="Optimize RSI_MeanReversion Parameters",
-        description="优化RSI均值回归策略的参数",
-        task_type="optimize_strategy",
-        reward_credits=100,
-        difficulty=3,
-        requirements={"target_improvement": 0.1}
+    print(f"Published Gene: {gene.gene_id} (category={gene.category})")
+    print(f"  asset_id: {gene.compute_id()}")
+
+    # 4. 信号匹配测试
+    signals = ["api_timeout", "data_stale"]
+    matched = hub.match_genes(signals)
+    print(f"\nSignal match test: {signals}")
+    print(f"  Matched {len(matched)} Gene(s): {[g.gene_id for g in matched]}")
+
+    # 5. 创建对应的 Capsule
+    capsule = Capsule(
+        capsule_id="",
+        gene_id=gene.gene_id,
+        gene_asset_id=gene.compute_id(),
+        trigger="api_timeout on crypto-ta-okx skill",
+        outcome="Switched to backup API endpoint, data restored",
+        confidence=0.92,
+        blast_radius=2,
+        success=True,
+        success_streak=1,
+        env_fingerprint={"os": "darwin", "python": "3.12"},
     )
-    
-    task_id = hub.create_bounty(bounty)
-    print(f"Created bounty: {task_id}")
-    
-    # 5. 列出所有任务
-    bounties = hub.list_bounties()
-    print(f"\nTotal bounties: {len(bounties)}")
-    for b in bounties:
-        print(f"  - {b.title} ({b.status.value}): {b.reward_credits} credits")
-    
-    print("\n" + "="*80)
-    print("QuantClaw Evolution Ecosystem Demo Complete!")
-    print("="*80)
+    capsule.capsule_id = capsule.compute_id()
+    hub.publish_capsule(capsule)
+    print(f"\nPublished Capsule: {capsule.capsule_id[:24]}...")
+    print(f"  gene_id: {capsule.gene_id}")
+    print(f"  success: {capsule.success}, confidence: {capsule.confidence}")
+
+    # Cleanup
+    os.unlink(db_path)
+
+    print("\n" + "=" * 80)
+    print("EvoMap-aligned Evolution Ecosystem Demo Complete!")
+    print("=" * 80)
 
 
 if __name__ == "__main__":

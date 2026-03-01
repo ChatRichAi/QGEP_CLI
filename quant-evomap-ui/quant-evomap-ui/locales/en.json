@@ -161,27 +161,26 @@
   },
   "evomap": {
     "title": "Quant Strategy Evolution Network",
-    "topGenes": "Top Performing Genes",
-    "evolutionLog": "Evolution Log",
+    "geneTemplates": "Gene Templates",
+    "tradingSkills": "Trading Skills",
+    "agents": "Agent Executors",
+    "stats": "Ecosystem Stats",
     "resetView": "Reset View",
-    "runEvolution": "Run Evolution",
-    "gen": "Gen"
+    "refresh": "Refresh"
   },
   "legend": {
-    "title": "Gene Types",
-    "passed": "Passed (Sharpe > 1.0)",
-    "survived": "Survived (Sharpe > 0.5)",
-    "eliminated": "Eliminated",
-    "newOffspring": "New Offspring"
+    "title": "EvoMap Node Types",
+    "geneRepair": "Gene · Repair",
+    "geneOptimize": "Gene · Optimize",
+    "geneInnovate": "Gene · Innovate",
+    "skill": "Skill · Trading Strategy",
+    "agent": "Agent · Executor",
+    "capsule": "Capsule · Verification"
   },
   "tooltip": {
-    "formula": "Formula",
-    "sharpe": "Sharpe Ratio",
-    "generation": "Generation",
+    "type": "Type",
     "status": "Status",
-    "trustTier": "Trust Tier",
-    "passed": "✅ Passed",
-    "failed": "❌ Failed"
+    "tradingStrategy": "Trading Strategy"
   },
   "language": {
     "switch": "中文"

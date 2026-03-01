@@ -8,8 +8,20 @@ const nextConfig = {
   async rewrites() {
     return [
       {
+        source: '/api/ecosystem',
+        destination: 'http://localhost:8889/api/ecosystem',
+      },
+      {
+        source: '/api/stats',
+        destination: 'http://localhost:8889/api/stats',
+      },
+      {
+        source: '/api/skills',
+        destination: 'http://localhost:8889/api/skills',
+      },
+      {
         source: '/api/proxy/:path*',
-        destination: 'http://localhost:8891/api/:path*',
+        destination: 'http://localhost:8889/api/:path*',
       },
       {
         source: '/api/v1/:path*',

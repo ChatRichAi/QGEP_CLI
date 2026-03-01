@@ -18,9 +18,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import cmd
 import getpass
 import json
 import os
+import shlex
 import sys
 import urllib.error
 import urllib.parse
@@ -54,6 +56,7 @@ def _header(title: str, sub: str = "") -> None:
 
 def _sep() -> None:
     print(f"  {'─' * 66}")
+
 
 def _status_color(status: str) -> str:
     colors = {
@@ -96,12 +99,13 @@ def _time_ago(iso: Optional[str]) -> str:
 CONFIG_PATH = Path(__file__).parent.parent / "config.json"
 
 DEFAULT_CONFIG: Dict[str, str] = {
-    "hub":          "http://127.0.0.1:8889",
-    "agent_id":     "external_agent_01",
-    "llm_provider": "",
-    "llm_api_key":  "",
-    "llm_model":    "",
-    "llm_base_url": "",
+    "hub":             "http://127.0.0.1:8889",
+    "agent_id":        "external_agent_01",
+    "active_node_id":  "",
+    "llm_provider":    "",
+    "llm_api_key":     "",
+    "llm_model":       "",
+    "llm_base_url":    "",
 }
 
 
@@ -258,8 +262,16 @@ class QGEPClient:
         except urllib.error.URLError as exc:
             raise RuntimeError(f"Cannot reach Hub at {self.hub}\nReason: {exc.reason}") from exc
 
+    def _active_node_id(self) -> str:
+        """返回活跃 node_id：优先读 config 中的 active_node_id，否则回退默认。"""
+        cfg = load_config()
+        active = cfg.get("active_node_id", "")
+        if active:
+            return active
+        return self.agent_id if self.agent_id.startswith("node_") else f"node_{self.agent_id}"
+
     def a2a_hello(self) -> Dict[str, Any]:
-        node_id = self.agent_id if self.agent_id.startswith("node_") else f"node_{self.agent_id}"
+        node_id = self._active_node_id()
         payload = {
             "sender_id": node_id,
             "protocol": "gep-a2a",
@@ -272,7 +284,7 @@ class QGEPClient:
         return self._a2a_request("POST", "/a2a/hello", payload)
 
     def a2a_heartbeat(self) -> Dict[str, Any]:
-        node_id = self.agent_id if self.agent_id.startswith("node_") else f"node_{self.agent_id}"
+        node_id = self._active_node_id()
         payload = {
             "sender_id": node_id,
             "protocol": "gep-a2a",
@@ -297,8 +309,120 @@ class QGEPClient:
         except Exception:
             return False
 
+    # ── Agent Node Management ────────────────────────────────────────────────
+
+    def list_my_nodes(self) -> Dict[str, Any]:
+        return self._request("GET", "/agents", params={"agent_id": self.agent_id})
+
+    def create_node(self, name: str) -> Dict[str, Any]:
+        node_id = f"node_{name}_{uuid.uuid4().hex[:8]}"
+        payload = {
+            "sender_id": node_id,
+            "protocol": "gep-a2a",
+            "protocol_version": "1.0.0",
+            "message_type": "hello",
+            "message_id": f"msg_{uuid.uuid4().hex[:12]}",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "payload": {"agent_id": self.agent_id, "version": "qgep-client/1.0"},
+        }
+        return self._a2a_request("POST", "/a2a/hello", payload)
+
+    def remove_node(self, node_id: str) -> Dict[str, Any]:
+        return self._request("DELETE", f"/agents/{node_id}", params={"agent_id": self.agent_id})
+
+    def get_plan_info(self) -> Dict[str, Any]:
+        return self._request("GET", "/plan", params={"agent_id": self.agent_id})
+
+    # ── WebSocket Listen ─────────────────────────────────────────────────────
+
+    def _ws_url(self) -> str:
+        """Derive WebSocket URL from hub address."""
+        base = self.hub.replace("https://", "wss://").replace("http://", "ws://")
+        node_id = self._active_node_id()
+        return f"{base}/ws/{node_id}"
+
+    def listen(self, events: Optional[List[str]] = None, callback: Optional[Any] = None) -> None:
+        """Connect to Hub WebSocket and listen for real-time events.
+
+        Blocks until interrupted (Ctrl-C). Auto-reconnects on disconnect.
+
+        Args:
+            events: List of event types to subscribe to (None = all)
+            callback: Optional callable(event_type, payload) for each event
+        """
+        import asyncio
+
+        try:
+            import websockets
+        except ImportError:
+            _err("websockets package not installed. Run: pip install websockets")
+            return
+
+        ws_url = self._ws_url()
+        node_id = self._active_node_id()
+
+        async def _run():
+            backoff = 1.0
+            max_backoff = 60.0
+
+            while True:
+                try:
+                    async with websockets.connect(ws_url) as ws:
+                        backoff = 1.0
+                        _ok(f"Connected to {CYAN}{ws_url}{RESET}")
+
+                        # Subscribe to specific events
+                        if events:
+                            await ws.send(json.dumps({
+                                "type": "subscribe",
+                                "events": events,
+                            }))
+                            _info(f"Subscribed to: {', '.join(events)}")
+                        else:
+                            _info("Subscribed to all events")
+
+                        while True:
+                            try:
+                                raw = await asyncio.wait_for(ws.recv(), timeout=60)
+                                data = json.loads(raw)
+                                msg_type = data.get("msg_type", data.get("type", "unknown"))
+                                payload = data.get("payload", {})
+                                sender = data.get("sender_id", "?")
+                                ts = data.get("timestamp", 0)
+
+                                # Display event
+                                ts_str = datetime.fromtimestamp(ts).strftime("%H:%M:%S") if ts else "?"
+                                print(f"  {DIM}{ts_str}{RESET}  {CYAN}{msg_type}{RESET}  from {BOLD}{sender}{RESET}")
+                                if payload:
+                                    for k, v in payload.items():
+                                        print(f"           {DIM}{k}: {v}{RESET}")
+
+                                if callback:
+                                    callback(msg_type, payload)
+
+                            except asyncio.TimeoutError:
+                                # Send keepalive ping
+                                await ws.send(json.dumps({"type": "ping"}))
+
+                except Exception as exc:
+                    _warn(f"Disconnected: {exc}. Reconnecting in {backoff:.0f}s...")
+                    await asyncio.sleep(backoff)
+                    backoff = min(backoff * 2, max_backoff)
+
+        _header(f"QGEP Live Event Stream", f"node={node_id}  hub={self.hub}")
+        try:
+            asyncio.run(_run())
+        except KeyboardInterrupt:
+            print(f"\n  {DIM}Stream stopped.{RESET}\n")
+
 
 # ─── CLI Commands ─────────────────────────────────────────────────────────────
+
+def cmd_listen(args: argparse.Namespace, client: QGEPClient) -> None:
+    events_str = getattr(args, "events", "")
+    events = [e.strip() for e in events_str.split(",") if e.strip()] if events_str else None
+    client.listen(events=events)
+
 
 def cmd_config(args: argparse.Namespace) -> None:
     cfg = load_config()
@@ -313,7 +437,7 @@ def cmd_config(args: argparse.Namespace) -> None:
 
 
 def cmd_hello(args: argparse.Namespace, client: QGEPClient) -> None:
-    node_id = client.agent_id if client.agent_id.startswith("node_") else f"node_{client.agent_id}"
+    node_id = client._active_node_id()
     _info(f"Registering {BOLD}{node_id}{RESET} with Hub {DIM}{client.hub}{RESET} ...")
     result = client.a2a_hello()
     print()
@@ -329,7 +453,7 @@ def cmd_hello(args: argparse.Namespace, client: QGEPClient) -> None:
 
 
 def cmd_heartbeat(args: argparse.Namespace, client: QGEPClient) -> None:
-    node_id = client.agent_id if client.agent_id.startswith("node_") else f"node_{client.agent_id}"
+    node_id = client._active_node_id()
     result = client.a2a_heartbeat()
     status = result.get("status", "ok")
     _ok(f"Heartbeat sent  ({CYAN}{node_id}{RESET} → {_status_color('alive' if status == 'ok' else status)})")
@@ -428,7 +552,7 @@ def cmd_submit_gene(args: argparse.Namespace, client: QGEPClient) -> None:
             params = json.loads(args.params)
         except json.JSONDecodeError as exc:
             _err(f"--params must be valid JSON: {exc}")
-            sys.exit(1)
+            return
 
     task_id = getattr(args, "task_id", None)
     _info(f"Submitting gene: {BOLD}{args.name}{RESET} ...")
@@ -462,7 +586,7 @@ def cmd_submit_result(args: argparse.Namespace, client: QGEPClient) -> None:
             result_data = json.loads(args.result_data)
         except json.JSONDecodeError as exc:
             _err(f"--result-data must be valid JSON: {exc}")
-            sys.exit(1)
+            return
 
     gene_id = getattr(args, "gene_id", None)
     _info(f"Submitting result for {BOLD}{args.task_id}{RESET} ...")
@@ -579,48 +703,100 @@ def cmd_setup(args: argparse.Namespace, client: QGEPClient) -> None:
 
     # ── Step 2: LLM Provider ─────────────────────────────────────────────────
     print(f"{CYAN}{BOLD}[2/6] Configure LLM Provider{RESET}")
-    providers = [
-        ("openai",    "gpt-4o",                        True),
-        ("anthropic", "claude-sonnet-4-20250514",       True),
-        ("deepseek",  "deepseek-chat",                  True),
-        ("ollama",    "llama3",                         False),
-        ("skip",      "",                               False),
+
+    _provider_keys = [
+        "openai", "anthropic", "deepseek", "minimax",
+        "kimi", "moonshot", "bigmodel", "ollama", "skip",
     ]
+    _needs_key = {
+        "openai": True, "anthropic": True, "deepseek": True, "minimax": True,
+        "kimi": True, "moonshot": True, "bigmodel": True, "ollama": False, "skip": False,
+    }
+    provider_labels = [
+        "OpenAI", "Anthropic", "DeepSeek", "MiniMax",
+        "Kimi", "Moonshot", "BigModel (智谱)",
+        "Ollama (local, no key needed)", "Skip (configure later)",
+    ]
+
+    # 2a: pick provider
     print(f"\n  Select your LLM provider:")
-    labels = ["OpenAI     (gpt-4o)", "Anthropic  (claude-sonnet-4-20250514)",
-              "DeepSeek   (deepseek-chat)", "Ollama     (local, no key needed)", "Skip       (configure later)"]
-    for i, label in enumerate(labels, 1):
+    for i, label in enumerate(provider_labels, 1):
         print(f"    {DIM}{i}){RESET} {label}")
     print()
 
     try:
         choice_str = input(f"  {BOLD}>{RESET} ").strip()
-        choice = int(choice_str) if choice_str.isdigit() else 5
-        choice = max(1, min(5, choice))
+        p_idx = int(choice_str) - 1 if choice_str.isdigit() else len(_provider_keys) - 1
+        p_idx = max(0, min(len(_provider_keys) - 1, p_idx))
     except (KeyboardInterrupt, EOFError):
         print(f"\n\n  {DIM}Setup skipped. Run {CYAN}qgep setup{RESET}{DIM} anytime to reconfigure.{RESET}\n")
         return
 
-    provider, default_model, needs_key = providers[choice - 1]
+    provider = _provider_keys[p_idx]
+    needs_key = _needs_key[provider]
 
     if provider != "skip":
         cfg["llm_provider"] = provider
-        cfg["llm_model"]    = default_model
 
+        # 2b: API key (collect first so we can fetch models)
+        api_key = ""
         if needs_key:
-            print(f"\n  {DIM}Enter your {provider} API key:{RESET}", end=" ", flush=True)
+            print(f"\n  {DIM}Enter your {provider_labels[p_idx]} API key:{RESET}", end=" ", flush=True)
             try:
                 api_key = getpass.getpass("")
             except (KeyboardInterrupt, EOFError):
                 api_key = ""
             if api_key.strip():
-                cfg["llm_api_key"] = api_key.strip()
+                api_key = api_key.strip()
+                cfg["llm_api_key"] = api_key
                 _ok("API key saved")
             else:
-                _warn("Empty key — skipped")
+                _warn("Empty key — will use fallback model list")
         else:
             cfg["llm_api_key"] = ""
-            _ok(f"{provider} configured (no key required)")
+
+        # 2c: fetch models from provider API
+        print(f"\n  {DIM}→{RESET} Fetching models from {provider_labels[p_idx]} ...", end=" ", flush=True)
+        models, from_api = _fetch_models(provider, api_key, cfg.get("llm_base_url", ""))
+        if from_api:
+            print(f"{GREEN}✓{RESET} {DIM}({len(models)} models){RESET}")
+        else:
+            print(f"{YELLOW}⚠{RESET} {DIM}(using fallback list){RESET}")
+
+        # 2d: pick model
+        if models:
+            print(f"\n  Select model:")
+            model_opts = models + ["Custom (type manually)"]
+            for i, m in enumerate(model_opts, 1):
+                print(f"    {DIM}{i}){RESET} {m}")
+            print()
+
+            try:
+                m_str = input(f"  {BOLD}>{RESET} ").strip()
+                m_idx = int(m_str) - 1 if m_str.isdigit() else 0
+                m_idx = max(0, min(len(model_opts) - 1, m_idx))
+            except (KeyboardInterrupt, EOFError):
+                m_idx = 0
+
+            if m_idx == len(models):
+                try:
+                    custom = input(f"\n  {DIM}Enter model name:{RESET} ").strip()
+                    selected_model = custom if custom else models[0]
+                except (KeyboardInterrupt, EOFError):
+                    selected_model = models[0]
+            else:
+                selected_model = model_opts[m_idx]
+        else:
+            try:
+                selected_model = input(f"\n  {DIM}Enter model name:{RESET} ").strip()
+            except (KeyboardInterrupt, EOFError):
+                selected_model = ""
+
+        cfg["llm_model"] = selected_model
+        _ok(f"Model: {CYAN}{selected_model}{RESET}")
+
+        if not needs_key:
+            _ok(f"{provider_labels[p_idx]} configured (no key required)")
 
         save_config(cfg)
     else:
@@ -652,6 +828,7 @@ def cmd_setup(args: argparse.Namespace, client: QGEPClient) -> None:
         )
         if ok_llm:
             print(f"{GREEN}✓{RESET}")
+            _ok(f"{provider} API key verified — connection OK")
         else:
             print(f"{RED}✗{RESET}")
             _warn(f"LLM test failed: {msg}")
@@ -719,6 +896,175 @@ def cmd_setup(args: argparse.Namespace, client: QGEPClient) -> None:
         print(f"  {DIM}{'━' * 62}{RESET}\n")
 
 
+def _batch_create_nodes(client: QGEPClient, count: int | None) -> None:
+    """Create multiple nodes. *count=None* means fill up to the plan limit."""
+    plan_info = client.get_plan_info()
+    plan = plan_info.get("plan", "free")
+    limits = plan_info.get("limits", {})
+    usage = plan_info.get("usage", {})
+    node_limit = limits.get("nodes", 1)
+    nodes_used = usage.get("nodes_used", 0)
+    limit_str = "unlimited" if node_limit == -1 else str(node_limit)
+
+    if node_limit == -1:
+        # unlimited plan — must specify an explicit count
+        if count is None:
+            _err("Unlimited plan — please specify a count: qgep agent create <n>")
+            return
+        target = count
+    else:
+        available = max(0, node_limit - nodes_used)
+        if available <= 0:
+            _err(f"Node quota full ({nodes_used}/{limit_str}) — upgrade your plan")
+            _info(f"Check quota: {CYAN}qgep agent info{RESET}")
+            return
+        if count is None:
+            target = available
+        else:
+            if count > available:
+                _warn(f"Requested {count} but only {available} slot(s) available ({nodes_used}/{limit_str})")
+            target = min(count, available)
+
+    if target <= 0:
+        _info("No nodes to create.")
+        return
+
+    _info(f"Creating {BOLD}{target}{RESET} node(s)  [{plan} plan: {nodes_used}/{limit_str}] ...")
+    print()
+
+    created = 0
+    for i in range(target):
+        name = f"w{nodes_used + i + 1}"
+        try:
+            result = client.create_node(name)
+            node_id = result.get("your_node_id", "?")
+            credits = result.get("credit_balance", 0)
+            _ok(f"[{i + 1}/{target}] {CYAN}{node_id}{RESET}  {GREEN}{credits} cr{RESET}")
+            created += 1
+        except RuntimeError as exc:
+            if "429" in str(exc) or "quota" in str(exc).lower():
+                _err(f"[{i + 1}/{target}] Quota reached — stopped")
+                break
+            else:
+                _err(f"[{i + 1}/{target}] Failed: {exc}")
+
+    print()
+    _ok(f"Created {BOLD}{created}/{target}{RESET} nodes")
+    if created > 0:
+        _info(f"View all: {CYAN}qgep agent list{RESET}")
+    print()
+
+
+def cmd_agent(args: argparse.Namespace, client: QGEPClient) -> None:
+    """Manage agent nodes: list / create / switch / remove / info / max."""
+    action = getattr(args, "action", "list") or "list"
+    name = getattr(args, "name", "") or ""
+
+    if action == "list":
+        _info(f"Fetching nodes for {CYAN}{client.agent_id}{RESET} ...")
+        result = client.list_my_nodes()
+        plan = result.get("plan", "free")
+        node_limit = result.get("node_limit", 1)
+        nodes = result.get("nodes", [])
+        limit_str = "unlimited" if node_limit == -1 else str(node_limit)
+
+        cfg = load_config()
+        active = cfg.get("active_node_id", "")
+
+        _header(f"My Nodes  [{plan} plan]")
+        if not nodes:
+            print(f"  {DIM}No nodes registered. Run: qgep hello{RESET}\n")
+            return
+        for n in nodes:
+            status = n.get("survival_status", "unknown")
+            dot_color = GREEN if status == "alive" else (YELLOW if status == "dormant" else RED)
+            nid = n.get("node_id", "?")
+            credits = n.get("credit_balance", 0)
+            last_seen = _time_ago(n.get("last_heartbeat"))
+            is_active = nid == active or (not active and nid == (client.agent_id if client.agent_id.startswith("node_") else f"node_{client.agent_id}"))
+            active_tag = f"  {CYAN}← active{RESET}" if is_active else ""
+            print(
+                f"  {dot_color}●{RESET} {BOLD}{nid:<30}{RESET}"
+                f"  {_status_color(status):<10}  {GREEN}{credits:>4} cr{RESET}"
+                f"  {DIM}last:{RESET} {last_seen}{active_tag}"
+            )
+        _sep()
+        print(f"  Nodes: {BOLD}{len(nodes)}/{limit_str}{RESET}  |  Plan: {BOLD}{plan}{RESET}")
+        print()
+
+    elif action == "create":
+        if not name:
+            _err("Usage: qgep agent create <count>")
+            return
+        if not name.isdigit() or int(name) <= 0:
+            _err(f"Invalid count: {name}. Provide a positive integer.")
+            return
+        _batch_create_nodes(client, int(name))
+
+    elif action == "max":
+        _batch_create_nodes(client, None)
+
+    elif action == "switch":
+        if not name:
+            _err("Usage: qgep agent switch <node_id>")
+            sys.exit(1)
+        # 验证节点存在
+        result = client.list_my_nodes()
+        node_ids = [n["node_id"] for n in result.get("nodes", [])]
+        if name not in node_ids:
+            _err(f"Node {name} not found. Available: {', '.join(node_ids)}")
+            return
+        cfg = load_config()
+        cfg["active_node_id"] = name
+        save_config(cfg)
+        _ok(f"Active node switched to: {CYAN}{name}{RESET}")
+        print()
+
+    elif action == "remove":
+        if not name:
+            _err("Usage: qgep agent remove <node_id>")
+            sys.exit(1)
+        _info(f"Removing node {BOLD}{name}{RESET} ...")
+        result = client.remove_node(name)
+        _ok(f"Node removed: {CYAN}{result.get('removed', name)}{RESET}")
+        # 如果删除的是当前活跃节点，清空 active_node_id
+        cfg = load_config()
+        if cfg.get("active_node_id") == name:
+            cfg["active_node_id"] = ""
+            save_config(cfg)
+            _info("Active node cleared (was the removed node)")
+        print()
+
+    elif action == "info":
+        _info(f"Fetching plan info for {CYAN}{client.agent_id}{RESET} ...")
+        plan_info = client.get_plan_info()
+        plan = plan_info.get("plan", "free")
+        limits = plan_info.get("limits", {})
+        usage = plan_info.get("usage", {})
+        node_limit = limits.get("nodes", 1)
+        nodes_used = usage.get("nodes_used", 0)
+        limit_str = "unlimited" if node_limit == -1 else str(node_limit)
+
+        _header(f"Agent Plan: {plan}")
+        print(f"  Agent ID       : {CYAN}{plan_info.get('agent_id', client.agent_id)}{RESET}")
+        print(f"  Plan           : {BOLD}{plan}{RESET}")
+        print(f"  Nodes          : {BOLD}{nodes_used}/{limit_str}{RESET}")
+        print(f"  Bounties/month : {BOLD}{usage.get('monthly_bounties_used', 0)}/{limits.get('bounties', '?')}{RESET}")
+        print(f"  Genes/month    : {BOLD}{usage.get('monthly_genes_used', 0)}/{limits.get('genes', '?')}{RESET}")
+        upgrade = plan_info.get("upgrade_options", {})
+        if upgrade:
+            print()
+            for k, v in upgrade.items():
+                price = v.get("price_credits_per_month", "?")
+                print(f"  {DIM}Upgrade to {BOLD}{k}{RESET}{DIM} → {price} credits/month{RESET}")
+        print()
+
+    else:
+        _err(f"Unknown action: {action}")
+        _info("Usage: qgep agent [list|create|switch|remove|info]")
+        return
+
+
 def cmd_help(args: argparse.Namespace, client: QGEPClient) -> None:
     """Show categorized command reference."""
     _print_banner()
@@ -749,6 +1095,15 @@ def cmd_help(args: argparse.Namespace, client: QGEPClient) -> None:
     cmd_row("qgep heartbeat",       "发送心跳保持在线")
     print()
 
+    section("Agent Management")
+    cmd_row("qgep agent list",      "查看所有节点 & 配额")
+    cmd_row("qgep agent create <n>","批量创建 n 个节点")
+    cmd_row("qgep agent max",       "创建到计划配额上限")
+    cmd_row("qgep agent switch <id>","切换活跃节点")
+    cmd_row("qgep agent remove <id>","注销节点")
+    cmd_row("qgep agent info",      "当前 agent 计划详情")
+    print()
+
     section("Gene Library")
     cmd_row("qgep genes",           "浏览基因库")
     cmd_row("qgep genes --search x","按名称搜索基因")
@@ -772,37 +1127,112 @@ def _print_quantmap_banner() -> None:
     print(f"\n  {DIM}{'━' * 62}{RESET}")
 
 
-def _test_llm_key(provider: str, api_key: str, model: str, base_url: str) -> Tuple[bool, str]:
-    """Test LLM API key validity. Returns (ok, message). Uses only urllib."""
+# ─── Provider API base URLs ──────────────────────────────────────────────────
+
+_PROVIDER_BASES: Dict[str, str] = {
+    "openai":    "https://api.openai.com/v1",
+    "anthropic": "https://api.anthropic.com/v1",
+    "deepseek":  "https://api.deepseek.com",
+    "minimax":   "https://api.minimax.chat/v1",
+    "kimi":      "https://api.moonshot.cn/v1",
+    "moonshot":  "https://api.moonshot.cn/v1",
+    "bigmodel":  "https://open.bigmodel.cn/api/paas/v4",
+    "ollama":    "http://localhost:11434",
+}
+
+# Static fallback model lists (used when API fetch fails)
+_FALLBACK_MODELS: Dict[str, List[str]] = {
+    "openai":    ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "o1-mini"],
+    "anthropic": ["claude-sonnet-4-20250514", "claude-haiku-4-5-20251001", "claude-opus-4-20250514"],
+    "deepseek":  ["deepseek-chat", "deepseek-coder", "deepseek-reasoner"],
+    "minimax":   ["MiniMax-Text-01", "abab6.5s-chat", "abab5.5-chat"],
+    "kimi":      ["moonshot-v1-auto", "moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
+    "moonshot":  ["moonshot-v1-auto", "moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
+    "bigmodel":  ["glm-4-plus", "glm-4-air", "glm-4-flash", "glm-4"],
+    "ollama":    ["llama3", "mistral", "codellama", "qwen2"],
+}
+
+
+def _fetch_models(provider: str, api_key: str, base_url: str = "") -> Tuple[List[str], bool]:
+    """Fetch available models from provider API.
+
+    Returns (model_list, fetched_from_api).
+    Falls back to static list on failure.
+    """
+    fallback = _FALLBACK_MODELS.get(provider, [])
+    base = (base_url or _PROVIDER_BASES.get(provider, "")).rstrip("/")
+    if not base:
+        return fallback, False
+
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     try:
         if provider == "ollama":
-            url = (base_url or "http://localhost:11434") + "/api/tags"
-            req = urllib.request.Request(url, method="GET")
+            # Ollama: GET /api/tags -> {"models": [{"name": "llama3:latest", ...}]}
+            req = urllib.request.Request(base + "/api/tags", method="GET")
+            with opener.open(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode())
+            names = [m.get("name", "").split(":")[0] for m in data.get("models", [])]
+            # deduplicate while preserving order
+            seen: set = set()
+            unique = []
+            for n in names:
+                if n and n not in seen:
+                    seen.add(n)
+                    unique.append(n)
+            return unique if unique else fallback, bool(unique)
+
+        elif provider == "anthropic":
+            # Anthropic: GET /v1/models
+            req = urllib.request.Request(
+                base + "/models",
+                method="GET",
+                headers={
+                    "x-api-key": api_key,
+                    "anthropic-version": "2023-06-01",
+                },
+            )
+            with opener.open(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode())
+            names = sorted(
+                [m["id"] for m in data.get("data", []) if m.get("id")],
+                reverse=True,
+            )
+            return names if names else fallback, bool(names)
+
+        else:
+            # OpenAI-compatible: GET /models -> {"data": [{"id": "model-name"}]}
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+            }
+            req = urllib.request.Request(
+                base + "/models",
+                method="GET",
+                headers=headers,
+            )
+            with opener.open(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode())
+
+            names = sorted(
+                [m["id"] for m in data.get("data", []) if m.get("id")],
+                reverse=True,
+            )
+            return names if names else fallback, bool(names)
+
+    except Exception:
+        return fallback, False
+
+
+def _test_llm_key(provider: str, api_key: str, model: str, base_url: str) -> Tuple[bool, str]:
+    """Test LLM API key validity by sending a minimal request. Returns (ok, message)."""
+    base = (base_url or _PROVIDER_BASES.get(provider, "")).rstrip("/")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    try:
+        if provider == "ollama":
+            req = urllib.request.Request(base + "/api/tags", method="GET")
             with opener.open(req, timeout=10):
                 return True, "Ollama reachable"
-
-        elif provider in ("openai", "deepseek"):
-            if provider == "deepseek":
-                base = (base_url or "https://api.deepseek.com").rstrip("/")
-                endpoint = base + "/chat/completions"
-            else:
-                base = (base_url or "https://api.openai.com").rstrip("/")
-                endpoint = base + "/v1/chat/completions"
-            payload = json.dumps({
-                "model": model,
-                "messages": [{"role": "user", "content": "hi"}],
-                "max_tokens": 5,
-            }).encode("utf-8")
-            req = urllib.request.Request(
-                endpoint,
-                data=payload,
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
-                method="POST",
-            )
-            with opener.open(req, timeout=10):
-                return True, "API key valid"
 
         elif provider == "anthropic":
             payload = json.dumps({
@@ -811,7 +1241,7 @@ def _test_llm_key(provider: str, api_key: str, model: str, base_url: str) -> Tup
                 "messages": [{"role": "user", "content": "hi"}],
             }).encode("utf-8")
             req = urllib.request.Request(
-                "https://api.anthropic.com/v1/messages",
+                base + "/messages",
                 data=payload,
                 headers={
                     "Content-Type": "application/json",
@@ -823,7 +1253,24 @@ def _test_llm_key(provider: str, api_key: str, model: str, base_url: str) -> Tup
             with opener.open(req, timeout=10):
                 return True, "API key valid"
 
-        return True, "skipped"
+        else:
+            # OpenAI-compatible providers
+            payload = json.dumps({
+                "model": model,
+                "messages": [{"role": "user", "content": "hi"}],
+                "max_tokens": 5,
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                base + "/chat/completions",
+                data=payload,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {api_key}",
+                },
+                method="POST",
+            )
+            with opener.open(req, timeout=10):
+                return True, "API key valid"
 
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
@@ -831,6 +1278,8 @@ def _test_llm_key(provider: str, api_key: str, model: str, base_url: str) -> Tup
         return False, f"HTTP {exc.code}"
     except Exception as exc:
         return False, str(exc)[:60]
+
+    return True, "skipped"
 
 
 def _print_banner() -> None:
@@ -842,6 +1291,249 @@ def _print_banner() -> None:
     print(" ╚██████╔╝╚██████╔╝███████╗██║      ")
     print(f"  ╚══▀▀═╝  ╚═════╝ ╚══════╝╚═╝      {RESET}")
     print(f"  {DIM}Quantitative Gene Expression Programming  ·  v1.0{RESET}\n")
+
+
+# ─── Interactive REPL ─────────────────────────────────────────────────────────
+
+class QGEPRepl(cmd.Cmd):
+    """Interactive REPL for QGEP Client."""
+
+    prompt = f"  {CYAN}qgep>{RESET} "
+    intro = None  # we print our own banner in preloop
+
+    def __init__(self, client: QGEPClient) -> None:
+        super().__init__()
+        self.client = client
+
+    def preloop(self) -> None:
+        _print_banner()
+        cfg = load_config()
+        hub = cfg.get("hub", self.client.hub)
+        agent = cfg.get("agent_id", self.client.agent_id)
+        print(f"  Hub: {CYAN}{hub}{RESET}  Agent: {CYAN}{agent}{RESET}")
+        print(f"  Type {BOLD}help{RESET} for available commands, {BOLD}exit{RESET} to quit.\n")
+
+    def emptyline(self) -> bool:
+        return False
+
+    def default(self, line: str) -> None:
+        _err(f"Unknown command: {line.split()[0]}")
+        _info("Type 'help' for available commands.")
+
+    def _safe(self, func, args: argparse.Namespace) -> None:
+        """Run a cmd_xxx function with error handling."""
+        try:
+            func(args, self.client)
+        except RuntimeError as exc:
+            print()
+            _err(str(exc))
+            print()
+        except Exception as exc:
+            _err(f"Unexpected error: {exc}")
+
+    # ── Commands ──────────────────────────────────────────────────────────────
+
+    def do_hello(self, line: str) -> None:
+        """Register node with Hub (A2A handshake, get 500 credits)"""
+        self._safe(cmd_hello, argparse.Namespace())
+
+    def do_heartbeat(self, line: str) -> None:
+        """Send keep-alive heartbeat to Hub"""
+        self._safe(cmd_heartbeat, argparse.Namespace())
+
+    def do_nodes(self, line: str) -> None:
+        """Monitor all registered nodes and their status"""
+        self._safe(cmd_nodes, argparse.Namespace())
+
+    def do_list_bounties(self, line: str) -> None:
+        """List bounty tasks. Usage: list-bounties [--status STATUS] [--limit N]"""
+        try:
+            parts = shlex.split(line)
+        except ValueError:
+            parts = []
+        ns = argparse.Namespace(status="pending", task_type=None, limit=20)
+        i = 0
+        while i < len(parts):
+            if parts[i] == "--status" and i + 1 < len(parts):
+                ns.status = parts[i + 1]; i += 2
+            elif parts[i] == "--task-type" and i + 1 < len(parts):
+                ns.task_type = parts[i + 1]; i += 2
+            elif parts[i] == "--limit" and i + 1 < len(parts):
+                try: ns.limit = int(parts[i + 1])
+                except ValueError: pass
+                i += 2
+            else:
+                i += 1
+        self._safe(cmd_list_bounties, ns)
+
+    def do_claim(self, line: str) -> None:
+        """Claim a bounty task. Usage: claim <task_id>"""
+        task_id = line.strip()
+        if not task_id:
+            _err("Usage: claim <task_id>")
+            return
+        self._safe(cmd_claim, argparse.Namespace(task_id=task_id))
+
+    def do_submit_gene(self, line: str) -> None:
+        """Submit a gene. Usage: submit-gene [task_id] --name NAME --formula EXPR [--params JSON]"""
+        try:
+            parts = shlex.split(line)
+        except ValueError as exc:
+            _err(f"Parse error: {exc}")
+            return
+        ns = argparse.Namespace(task_id=None, name=None, formula=None, params=None, description=None)
+        positional_consumed = False
+        i = 0
+        while i < len(parts):
+            if parts[i] == "--name" and i + 1 < len(parts):
+                ns.name = parts[i + 1]; i += 2
+            elif parts[i] == "--formula" and i + 1 < len(parts):
+                ns.formula = parts[i + 1]; i += 2
+            elif parts[i] == "--params" and i + 1 < len(parts):
+                ns.params = parts[i + 1]; i += 2
+            elif parts[i] == "--description" and i + 1 < len(parts):
+                ns.description = parts[i + 1]; i += 2
+            elif not parts[i].startswith("--") and not positional_consumed:
+                ns.task_id = parts[i]; positional_consumed = True; i += 1
+            else:
+                i += 1
+        if not ns.name or not ns.formula:
+            _err("Usage: submit-gene [task_id] --name NAME --formula EXPR")
+            return
+        self._safe(cmd_submit_gene, ns)
+
+    # allow hyphenated form
+    do_submit_gene.__name__ = "do_submit_gene"
+
+    def do_submit_result(self, line: str) -> None:
+        """Submit task result. Usage: submit-result <task_id> [--gene-id ID] [--result-data JSON]"""
+        try:
+            parts = shlex.split(line)
+        except ValueError as exc:
+            _err(f"Parse error: {exc}")
+            return
+        ns = argparse.Namespace(task_id=None, gene_id=None, result_data=None)
+        i = 0
+        while i < len(parts):
+            if parts[i] == "--gene-id" and i + 1 < len(parts):
+                ns.gene_id = parts[i + 1]; i += 2
+            elif parts[i] == "--result-data" and i + 1 < len(parts):
+                ns.result_data = parts[i + 1]; i += 2
+            elif not parts[i].startswith("--") and ns.task_id is None:
+                ns.task_id = parts[i]; i += 1
+            else:
+                i += 1
+        if not ns.task_id:
+            _err("Usage: submit-result <task_id> [--gene-id ID]")
+            return
+        self._safe(cmd_submit_result, ns)
+
+    def do_status(self, line: str) -> None:
+        """Show hub metrics and agent leaderboard"""
+        self._safe(cmd_status, argparse.Namespace())
+
+    def do_genes(self, line: str) -> None:
+        """Browse the gene library. Usage: genes [--status S] [--search Q] [--limit N]"""
+        try:
+            parts = shlex.split(line)
+        except ValueError:
+            parts = []
+        ns = argparse.Namespace(status=None, search=None, limit=20)
+        i = 0
+        while i < len(parts):
+            if parts[i] == "--status" and i + 1 < len(parts):
+                ns.status = parts[i + 1]; i += 2
+            elif parts[i] == "--search" and i + 1 < len(parts):
+                ns.search = parts[i + 1]; i += 2
+            elif parts[i] == "--limit" and i + 1 < len(parts):
+                try: ns.limit = int(parts[i + 1])
+                except ValueError: pass
+                i += 2
+            else:
+                i += 1
+        self._safe(cmd_genes, ns)
+
+    def do_agent(self, line: str) -> None:
+        """Manage agent nodes. Usage: agent [list|create|switch|remove|info] [name]"""
+        try:
+            parts = shlex.split(line)
+        except ValueError:
+            parts = []
+        action = parts[0] if parts else "list"
+        name = parts[1] if len(parts) > 1 else ""
+        self._safe(cmd_agent, argparse.Namespace(action=action, name=name))
+
+    def do_listen(self, line: str) -> None:
+        """Listen for real-time events via WebSocket. Usage: listen [--events new_bounty,new_gene]"""
+        try:
+            parts = shlex.split(line)
+        except ValueError:
+            parts = []
+        ns = argparse.Namespace(events="")
+        i = 0
+        while i < len(parts):
+            if parts[i] == "--events" and i + 1 < len(parts):
+                ns.events = parts[i + 1]; i += 2
+            else:
+                i += 1
+        self._safe(cmd_listen, ns)
+
+    def do_config(self, line: str) -> None:
+        """View / modify Hub and agent_id. Usage: config [--hub URL] [--agent-id ID]"""
+        try:
+            parts = shlex.split(line)
+        except ValueError:
+            parts = []
+        ns = argparse.Namespace(hub=None, agent_id=None)
+        i = 0
+        while i < len(parts):
+            if parts[i] == "--hub" and i + 1 < len(parts):
+                ns.hub = parts[i + 1]; i += 2
+            elif parts[i] == "--agent-id" and i + 1 < len(parts):
+                ns.agent_id = parts[i + 1]; i += 2
+            else:
+                i += 1
+        cmd_config(ns)
+
+    def do_help(self, line: str) -> None:
+        """Show all commands"""
+        if line:
+            # delegate to cmd.Cmd default help for specific command
+            super().do_help(line)
+            return
+        self._safe(cmd_help, argparse.Namespace())
+
+    def do_exit(self, line: str) -> bool:
+        """Exit the REPL"""
+        print(f"\n  {DIM}Bye.{RESET}\n")
+        return True
+
+    def do_quit(self, line: str) -> bool:
+        """Exit the REPL"""
+        return self.do_exit(line)
+
+    do_EOF = do_exit  # Ctrl-D
+
+    # ── Hyphenated command aliases ────────────────────────────────────────────
+
+    def parseline(self, line: str):
+        """Allow hyphenated commands like 'list-bounties' → 'list_bounties'."""
+        line = line.strip()
+        if not line:
+            return None, None, line
+        # replace hyphens in the command name portion only
+        parts = line.split(None, 1)
+        cmd_name = parts[0].replace("-", "_")
+        rest = parts[1] if len(parts) > 1 else ""
+        return cmd_name, rest, f"{cmd_name} {rest}".strip()
+
+
+def start_repl(client: QGEPClient) -> None:
+    """Launch the interactive REPL."""
+    try:
+        QGEPRepl(client).cmdloop()
+    except KeyboardInterrupt:
+        print(f"\n\n  {DIM}Bye.{RESET}\n")
 
 
 def main() -> None:
@@ -861,7 +1553,7 @@ def main() -> None:
     )
     parser.add_argument("--hub",      help="Override Hub URL (e.g. http://192.168.1.100:8889)")
     parser.add_argument("--agent-id", help="Override agent ID")
-    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub = parser.add_subparsers(dest="cmd", required=False)
 
     # config
     p_cfg = sub.add_parser("config", help="Set Hub URL and agent ID")
@@ -906,11 +1598,32 @@ def main() -> None:
     p_genes.add_argument("--search", help="Search by name")
     p_genes.add_argument("--limit",  type=int, default=20)
 
-    # setup / help
+    # agent
+    p_agent = sub.add_parser("agent", help="Manage agent nodes")
+    p_agent.add_argument("action", nargs="?", default="list",
+                         choices=["list", "create", "switch", "remove", "info", "max"])
+    p_agent.add_argument("name", nargs="?", default="",
+                         help="Count (create N) or node_id (switch/remove)")
+
+    # listen (WebSocket)
+    p_listen = sub.add_parser("listen", help="Listen for real-time events via WebSocket")
+    p_listen.add_argument("--events", default="", help="Comma-separated event types to subscribe (e.g. new_bounty,new_gene)")
+
+    # setup / help / start
     sub.add_parser("setup", help="Interactive setup wizard (run after install)")
     sub.add_parser("help",  help="Show all commands")
+    sub.add_parser("start", help="Enter interactive REPL session")
 
     args = parser.parse_args()
+
+    # No subcommand or "start" → enter REPL
+    if args.cmd is None or args.cmd == "start":
+        client = QGEPClient(
+            hub=getattr(args, "hub", None),
+            agent_id=getattr(args, "agent_id", None),
+        )
+        start_repl(client)
+        return
 
     # config doesn't need a client
     if args.cmd == "config":
@@ -932,6 +1645,8 @@ def main() -> None:
         "submit-result": cmd_submit_result,
         "status":        cmd_status,
         "genes":         cmd_genes,
+        "agent":         cmd_agent,
+        "listen":        cmd_listen,
         "setup":         cmd_setup,
         "help":          cmd_help,
     }

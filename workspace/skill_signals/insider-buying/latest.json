@@ -1,0 +1,12 @@
+{
+  "skill": "insider-buying",
+  "signals": [
+    "api_timeout",
+    "data_stale"
+  ],
+  "success": false,
+  "timestamp": "2026-02-28T14:15:46.502789Z",
+  "details": {
+    "error": "Connection timed out"
+  }
+}

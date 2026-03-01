@@ -501,20 +501,20 @@
             <div class="legend">
                 <div class="legend-title">Gene Categories</div>
                 <div class="legend-item">
-                    <div class="legend-dot" style="background: #10b981;"></div>
-                    <span>Validated (Sharpe &gt; 1.0)</span>
-                </div>
-                <div class="legend-item">
-                    <div class="legend-dot" style="background: #6366f1;"></div>
-                    <span>Evolved (Gen &gt; 1)</span>
+                    <div class="legend-dot" style="background: #ef4444;"></div>
+                    <span>Repair</span>
                 </div>
                 <div class="legend-item">
                     <div class="legend-dot" style="background: #f59e0b;"></div>
-                    <span>Seed (Gen 0)</span>
+                    <span>Optimize</span>
                 </div>
                 <div class="legend-item">
-                    <div class="legend-dot" style="background: #ef4444;"></div>
-                    <span>Retired</span>
+                    <div class="legend-dot" style="background: #10b981;"></div>
+                    <span>Innovate</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-dot" style="background: #0ea5e9;"></div>
+                    <span>Capsule</span>
                 </div>
             </div>
             
@@ -609,14 +609,14 @@
             });
             const gini = sorted.length > 0 ? giniSum / (sorted.length * total) : 0;
             
-            // Competition intensity (based on similar strategies competing)
-            const formulaCount = {};
+            // Competition intensity (based on genes per category)
+            const categoryCount = {};
             nodes.forEach(n => {
-                const key = (n.formula || '').substring(0, 20);
-                formulaCount[key] = (formulaCount[key] || 0) + 1;
+                const key = n.category || n.type || 'unknown';
+                categoryCount[key] = (categoryCount[key] || 0) + 1;
             });
-            const maxCompetitors = Math.max(...Object.values(formulaCount), 1);
-            const competitionIntensity = Math.min(maxCompetitors / 10, 1);
+            const maxPerCategory = Math.max(...Object.values(categoryCount), 1);
+            const competitionIntensity = Math.min(maxPerCategory / 10, 1);
             
             // Adaptation rate (new genes per generation)
             const generations = {};
@@ -639,7 +639,7 @@
                 totalGenes: total,
                 maxGen,
                 lineages: catValues.filter(v => v > 0).length,
-                survivalRate: nodes.filter(n => n.status === 'validated').length / Math.max(total, 1),
+                survivalRate: nodes.filter(n => n.status === 'active' || n.status === 'verified').length / Math.max(total, 1),
                 competitionIntensity,
                 adaptationRate: (adaptationRate * 10).toFixed(1),
                 negentropyValue,
@@ -675,26 +675,34 @@
         function generateEvents(data) {
             const events = [];
             const nodes = data.nodes || [];
-            
-            nodes.slice(-10).forEach(n => {
-                if (n.generation > 0) {
+
+            // Group events by category
+            const categories = { repair: [], optimize: [], innovate: [] };
+            nodes.forEach(n => {
+                const cat = n.category || 'repair';
+                if (categories[cat]) categories[cat].push(n);
+            });
+
+            // Show category distribution as events
+            Object.entries(categories).forEach(([cat, genes]) => {
+                if (genes.length > 0) {
                     events.push({
-                        time: n.created_at ? new Date(n.created_at).toLocaleTimeString() : '--',
-                        type: n.generation > 1 ? 'crossover' : 'mutation',
-                        text: `${n.name} evolved (Gen ${n.generation})`
+                        time: '--',
+                        type: cat === 'repair' ? 'mutation' : cat === 'optimize' ? 'crossover' : 'emergence',
+                        text: `${genes.length} ${cat} gene(s) active`
                     });
                 }
             });
-            
-            // Add some emergence events for high performers
-            nodes.filter(n => (n.score || 0) > 1.5).slice(0, 3).forEach(n => {
+
+            // Recent capsule/verification events
+            nodes.filter(n => n.type === 'capsule' || n.status === 'verified').slice(0, 3).forEach(n => {
                 events.push({
                     time: '--',
                     type: 'emergence',
-                    text: `${n.name} achieved Sharpe ${(n.score || 0).toFixed(2)}`
+                    text: `${n.name}: ${n.summary || 'verified'}`
                 });
             });
-            
+
             return events.slice(0, 8);
         }
         
@@ -742,13 +750,9 @@
             const nodeIds = new Set(nodes.map(n => n.id));
             const validLinks = links.filter(l => nodeIds.has(l.source) && nodeIds.has(l.target));
             
-            // Color scale
-            const colorScale = d => {
-                if (d.status === 'validated' || (d.score || 0) > 1.0) return '#10b981';
-                if ((d.generation || 0) > 1) return '#6366f1';
-                if ((d.generation || 0) === 0) return '#f59e0b';
-                return '#ef4444';
-            };
+            // Color scale by category
+            const categoryColors = { repair: '#ef4444', optimize: '#f59e0b', innovate: '#10b981', capsule: '#0ea5e9' };
+            const colorScale = d => categoryColors[d.category] || categoryColors[d.type] || '#6366f1';
             
             // Force simulation
             simulation = d3.forceSimulation(nodes)
@@ -799,10 +803,9 @@
                     .html(`
                         <div style="font-weight: 600; margin-bottom: 8px;">${d.name || d.id}</div>
                         <div style="color: var(--text-secondary);">
-                            <div>Generation: ${d.generation || 0}</div>
-                            <div>Sharpe: ${(d.score || 0).toFixed(2)}</div>
-                            <div>Status: ${d.status || 'unknown'}</div>
-                            ${d.formula ? `<div style="font-family: monospace; margin-top: 8px; font-size: 10px;">${d.formula.substring(0, 50)}...</div>` : ''}
+                            <div>Category: ${d.category || d.type || 'gene'}</div>
+                            <div>Status: ${d.status || 'active'}</div>
+                            ${d.summary ? `<div style="font-size: 11px; margin-top: 6px;">${d.summary.substring(0, 60)}</div>` : ''}
                         </div>
                     `)
                     .style('left', (event.pageX + 10) + 'px')

@@ -1,302 +1,357 @@
 #!/usr/bin/env python3
 """
-QuantClaw Factor Evolution Engine
-因子自动进化引擎 - 运行遗传编程生成新因子
+QuantClaw Strategy Evolution Engine
+策略级进化引擎 - 对齐 EvoMap 协议
+
+旧逻辑 (已删除): 公式交叉/变异/Sharpe适应度 (遗传算法)
+新逻辑 (EvoMap):
+  1. 触发: Agent 运行 Skill → 产生信号
+  2. 匹配: signals_match 找到对应 Gene
+  3. 应用: 按 Gene 的 strategy 步骤执行
+  4. 验证: 运行 Gene 的 validation 命令
+  5. 发布: 成功则打包 Gene + Capsule 为 Bundle
 """
 
 import sys
-import random
-import hashlib
+import os
 import json
+import subprocess
+import hashlib
+import sqlite3
 from datetime import datetime
-from typing import List, Dict, Tuple
+from typing import List, Dict, Optional, Tuple
 
 sys.path.insert(0, '/Users/oneday/.openclaw/workspace/quantclaw')
 
-from evolution_ecosystem import QuantClawEvolutionHub, Gene, TaskStatus
+from evolution_ecosystem import (
+    QuantClawEvolutionHub, Gene, Capsule, EvolutionEvent,
+    StrategyBundle, GeneCategory
+)
+from signal_emitter import SignalScanner
 
 
-class FactorEvolutionEngine:
+class StrategyEvolutionEngine:
     """
-    因子进化引擎
-    
-    使用遗传编程原理:
-    1. 选择: 从基因池选择优秀父代
-    2. 交叉: 组合两个父代基因
-    3. 变异: 随机修改参数或算子
-    4. 评估: 计算适应度
-    5. 迭代: 保留优秀后代进入下一代
+    策略级进化引擎 - 对齐 EvoMap 协议
+
+    核心流程:
+    signals → match Gene → apply strategy → validate → publish Capsule
     """
-    
-    def __init__(self, db_path: str = "evolution_hub.db"):
+
+    def __init__(self, db_path: str = "evolution_hub.db",
+                 genes_json: str = None):
         self.hub = QuantClawEvolutionHub(db_path)
-        self.generation = 0
-        
-        # 进化算子
-        self.operators = ['AND', 'OR', 'NOT', '>', '<', '==', '+', '-', '*', '/']
-        self.parameters_pool = {
-            'period': [5, 10, 14, 20, 21, 50, 100, 200],
-            'threshold': [20, 25, 30, 35, 70, 75, 80],
-            'std': [1.5, 2.0, 2.5, 3.0],
-            'm': [2, 3, 4],
-            'r': [0.1, 0.15, 0.2, 0.25, 0.3],
-            'order': [2, 3, 4, 5],
-            'delay': [1, 2, 3]
-        }
-        
-    def load_gene_pool(self) -> List[Gene]:
-        """加载当前基因池中的所有基因"""
-        import sqlite3
-        conn = sqlite3.connect(self.hub.db_path)
-        cursor = conn.cursor()
-        cursor.execute('SELECT * FROM genes')
-        rows = cursor.fetchall()
-        conn.close()
-        
-        genes = []
-        for row in rows:
-            gene = Gene(
-                gene_id=row[0],
-                name=row[1],
-                description=row[2],
-                formula=row[3],
-                parameters=json.loads(row[4]),
-                source=row[5],
-                author=row[6],
-                parent_gene_id=row[7],
-                generation=row[8],
-                created_at=datetime.fromisoformat(row[9])
+        self.genes_json = genes_json or os.path.join(
+            os.path.dirname(__file__), '..', 'quantmap', 'assets', 'qep', 'genes.json'
+        )
+        self._load_genes_from_file()
+
+    def _load_genes_from_file(self):
+        """从 genes.json 加载 Gene 到 Hub"""
+        if not os.path.exists(self.genes_json):
+            print(f"Warning: {self.genes_json} not found")
+            return
+
+        with open(self.genes_json, 'r') as f:
+            data = json.load(f)
+
+        genes_data = data.get("genes", data) if isinstance(data, dict) else data
+        for gd in genes_data:
+            gene = Gene.from_gep(gd)
+            self.hub.publish_gene(gene)
+
+        print(f"Loaded {len(genes_data)} genes from {self.genes_json}")
+
+    def scan_skill_signals(self, skill_dir: str = None) -> List[str]:
+        """
+        扫描 skill_signals/*/latest.json，提取信号。
+
+        新逻辑 (Gap 2): SkillRunner 执行后写入 skill_signals/{skill}/latest.json,
+        这里用 SignalScanner 统一扫描，取代旧的 config.json 检查方式。
+        """
+        scanner = SignalScanner()
+        signals = scanner.collect_unique_signals()
+
+        # Fallback: 如果没有 skill_signals 数据，扫描旧 config.json (兼容)
+        if not signals:
+            skill_dir = skill_dir or os.path.join(
+                os.path.dirname(__file__), '..', 'skills'
             )
-            genes.append(gene)
-        return genes
-    
-    def _extract_name_core(self, name: str) -> str:
-        """提取名称核心部分"""
-        for suffix in ['_Mod', '_Lag', '_G', '_M', '∧', '∨', '_Enhanced', '_Variant']:
-            if suffix in name:
-                name = name.split(suffix)[0]
-        return name[:8].rstrip('_')
-    
-    def crossover(self, parent1: Gene, parent2: Gene) -> Gene:
-        """交叉操作 - 组合两个父代基因"""
-        cross_type = random.choice(['formula_combine', 'param_merge', 'operator_swap'])
-        gen = max(parent1.generation, parent2.generation) + 1
-        p1_core = self._extract_name_core(parent1.name)
-        p2_core = self._extract_name_core(parent2.name)
-        
-        if cross_type == 'formula_combine':
-            operator = random.choice(['AND', 'OR'])
-            new_formula = f"({parent1.formula}) {operator} ({parent2.formula})"
-            op_abbr = '∧' if operator == 'AND' else '∨'
-            new_name = f"{p1_core}{op_abbr}{p2_core}_G{gen}"
-            
-        elif cross_type == 'param_merge':
-            new_formula = parent1.formula
-            new_params = {**parent1.parameters, **parent2.parameters}
-            new_params = {k: v for k, v in new_params.items() if k in parent1.parameters}
-            parent1.parameters = new_params
-            new_name = f"{p1_core}⊕{p2_core}_G{gen}"  # ⊕ = merge
-            
-        else:  # operator_swap
-            new_formula = parent1.formula.replace('<', '>').replace('AND', 'OR') if random.random() > 0.5 else parent1.formula
-            new_name = f"{p1_core}↔_G{gen}"  # ↔ = swap
-        
-        child = Gene(
-            gene_id=f"g_{hashlib.sha256(new_formula.encode()).hexdigest()[:8]}",
-            name=new_name[:40],
-            description=f"Crossover of {parent1.name} and {parent2.name}",
-            formula=new_formula,
-            parameters=parent1.parameters.copy(),
-            source=f"evolution:crossover:{parent1.gene_id}+{parent2.gene_id}",
-            author="evolution_engine",
-            created_at=datetime.now(),
-            parent_gene_id=f"{parent1.gene_id}+{parent2.gene_id}",
-            generation=max(parent1.generation, parent2.generation) + 1
-        )
-        return child
-    
-    def mutate(self, parent: Gene) -> Gene:
-        """变异操作 - 修改父代基因"""
-        mutation_type = random.choice(['param', 'formula', 'structure'])
-        gen = parent.generation + 1
-        parent_core = self._extract_name_core(parent.name)
-        
-        if mutation_type == 'param':
-            new_params = parent.parameters.copy()
-            if new_params:
-                param_to_mutate = random.choice(list(new_params.keys()))
-                if param_to_mutate in self.parameters_pool:
-                    new_params[param_to_mutate] = random.choice(self.parameters_pool[param_to_mutate])
-            
-            new_formula = parent.formula
-            import re
-            for key, val in new_params.items():
-                new_formula = re.sub(rf'{key}=\d+\.?\d*', f'{key}={val}', new_formula)
-                new_formula = re.sub(rf'{key}=\d+', f'{key}={val}', new_formula)
-            
-            new_name = f"{parent_core}·p_G{gen}"
-            
-        elif mutation_type == 'formula':
-            modifier = random.choice([
-                'MA(', 'EMA(', 'STD(', 'ZSCORE(',
-                'Rank(', 'Decay(', 'SignedPower('
-            ])
-            modifier_abbr = {'MA(': 'Ma', 'EMA(': 'Em', 'STD(': 'Sd', 'ZSCORE(': 'Z',
-                           'Rank(': 'Rk', 'Decay(': 'Dc', 'SignedPower(': 'Sp'}
-            new_formula = f"{modifier}{parent.formula})"
-            new_name = f"{parent_core}·{modifier_abbr[modifier]}_G{gen}"
-            new_params = parent.parameters.copy()
-            
-        else:  # structure
-            offset = random.choice([1, 2, 3, 5])
-            new_formula = f"Delay({parent.formula}, {offset})"
-            new_name = f"{parent_core}·L{offset}_G{gen}"
-            new_params = {**parent.parameters, 'lag': offset}
-        
-        child = Gene(
-            gene_id=f"g_{hashlib.sha256(new_formula.encode()).hexdigest()[:8]}",
-            name=new_name[:40],
-            description=f"Mutation of {parent.name} ({mutation_type})",
-            formula=new_formula,
-            parameters=new_params if 'new_params' in dir() else parent.parameters.copy(),
-            source=f"evolution:mutation:{parent.gene_id}",
-            author="evolution_engine",
-            created_at=datetime.now(),
-            parent_gene_id=parent.gene_id,
-            generation=parent.generation + 1
-        )
-        return child
-    
-    def evaluate_fitness(self, gene: Gene) -> float:
+            if os.path.exists(skill_dir):
+                for skill_name in os.listdir(skill_dir):
+                    skill_path = os.path.join(skill_dir, skill_name)
+                    if not os.path.isdir(skill_path):
+                        continue
+                    config_path = os.path.join(skill_path, 'config.json')
+                    if os.path.exists(config_path):
+                        try:
+                            with open(config_path, 'r') as f:
+                                config = json.load(f)
+                            if config.get("status") == "error":
+                                signals.append("skill_crash")
+                            if config.get("last_error"):
+                                error = config["last_error"].lower()
+                                if "timeout" in error:
+                                    signals.append("api_timeout")
+                                if "parse" in error or "json" in error:
+                                    signals.append("parse_error")
+                        except (json.JSONDecodeError, KeyError):
+                            pass
+
+        return list(set(signals))
+
+    def match_gene(self, signals: List[str]) -> Optional[Gene]:
+        """信号 → Gene 匹配 (EvoMap 核心)"""
+        matched = self.hub.match_genes(signals)
+        if matched:
+            return matched[0]  # 返回最佳匹配
+        return None
+
+    def apply_gene(self, gene: Gene, signals: List[str]) -> Tuple[bool, str]:
         """
-        评估基因适应度 (模拟)
-        实际应运行回测，这里使用启发式评分
+        应用 Gene 的 strategy 步骤
+
+        返回 (success, outcome_description)
         """
-        score = 50.0  # 基础分
-        
-        # 公式复杂度加分 (适度复杂)
-        complexity = len(gene.formula.split())
-        if 3 <= complexity <= 10:
-            score += 10
-        
-        # 多因子组合加分
-        if 'AND' in gene.formula or 'OR' in gene.formula:
-            score += 15
-        
-        # 跨域组合加分 (学术特征 + 技术指标)
-        academic_terms = ['SampEn', 'Hurst', 'PermEn', 'Fractal']
-        tech_terms = ['RSI', 'MACD', 'BB', 'MA', 'EMA']
-        has_academic = any(term in gene.formula for term in academic_terms)
-        has_tech = any(term in gene.formula for term in tech_terms)
-        if has_academic and has_tech:
-            score += 20  # 跨域创新
-        
-        # 代数奖励 (新基因有探索奖励)
-        score += gene.generation * 2
-        
-        # 随机噪声 (模拟真实回测波动)
-        score += random.gauss(0, 10)
-        
-        return max(0, min(100, score))
-    
-    def evolve_generation(self, population_size: int = 10) -> List[Gene]:
-        """进化一代"""
-        print(f"\n🧬 Generation {self.generation} Evolution")
-        print("-" * 60)
-        
-        # 加载当前基因池
-        current_genes = self.load_gene_pool()
-        print(f"   Current pool: {len(current_genes)} genes")
-        
-        if len(current_genes) < 2:
-            print("   ⚠️ Not enough genes for evolution")
-            return []
-        
-        # 评估适应度
-        scored_genes = [(g, self.evaluate_fitness(g)) for g in current_genes]
-        scored_genes.sort(key=lambda x: x[1], reverse=True)
-        
-        print(f"   Top fitness: {scored_genes[0][1]:.1f} ({scored_genes[0][0].name})")
-        
-        # 选择精英 (前30%)
-        elite_count = max(2, len(scored_genes) // 3)
-        elites = [g for g, _ in scored_genes[:elite_count]]
-        
-        # 生成新后代
-        new_genes = []
-        
-        # 交叉产生后代
-        for _ in range(population_size // 2):
-            parents = random.sample(elites, 2)
-            child = self.crossover(parents[0], parents[1])
-            fitness = self.evaluate_fitness(child)
-            if fitness > 60:  # 只有高适应度才保留
-                new_genes.append((child, fitness))
-                print(f"   ✚ Crossover: {child.name} (fitness: {fitness:.1f})")
-        
-        # 变异产生后代
-        for _ in range(population_size // 2):
-            parent = random.choice(elites)
-            child = self.mutate(parent)
-            fitness = self.evaluate_fitness(child)
-            if fitness > 60:
-                new_genes.append((child, fitness))
-                print(f"   ✚ Mutation: {child.name} (fitness: {fitness:.1f})")
-        
-        # 发布新基因到基因池
-        published = []
-        for gene, fitness in new_genes:
-            # 检查是否已存在
-            existing = [g for g in current_genes if g.formula == gene.formula]
-            if not existing:
-                self.hub.publish_gene(gene)
-                published.append(gene)
-        
-        self.generation += 1
-        print(f"\n   ✅ Published {len(published)} new genes")
-        print(f"   📊 Total pool: {len(current_genes) + len(published)} genes")
-        
-        return published
-    
-    def run_evolution(self, generations: int = 5, population_size: int = 10):
-        """运行多代进化"""
+        print(f"\n  Applying Gene: {gene.gene_id} ({gene.category})")
+        print(f"  Strategy steps:")
+
+        for i, step in enumerate(gene.strategy, 1):
+            print(f"    {i}. {step}")
+
+        # 运行 validation 命令
+        print(f"\n  Running validation:")
+        all_passed = True
+        for cmd in gene.validation_commands:
+            print(f"    $ {cmd}")
+            try:
+                result = subprocess.run(
+                    cmd, shell=True, capture_output=True, text=True, timeout=30
+                )
+                if result.returncode == 0:
+                    print(f"      -> OK: {result.stdout.strip()}")
+                else:
+                    print(f"      -> FAIL: {result.stderr.strip()}")
+                    all_passed = False
+            except subprocess.TimeoutExpired:
+                print(f"      -> TIMEOUT")
+                all_passed = False
+            except Exception as e:
+                print(f"      -> ERROR: {e}")
+                all_passed = False
+
+        outcome = f"Gene {gene.gene_id} applied for signals {signals}"
+        if all_passed:
+            outcome += " - validation passed"
+        else:
+            outcome += " - validation failed"
+
+        return all_passed, outcome
+
+    def publish_bundle(self, gene: Gene, signals: List[str],
+                       success: bool, outcome: str) -> Optional[StrategyBundle]:
+        """发布 Gene + Capsule Bundle"""
+        # 创建 Capsule
+        capsule = Capsule(
+            capsule_id="",
+            gene_id=gene.gene_id,
+            gene_asset_id=gene.compute_id(),
+            trigger=", ".join(signals),
+            outcome=outcome,
+            confidence=0.9 if success else 0.3,
+            blast_radius=gene.constraints.get("max_files", 10),
+            success=success,
+            success_streak=1 if success else 0,
+            env_fingerprint={
+                "os": sys.platform,
+                "python": sys.version.split()[0],
+            },
+            author="evolution_engine",
+        )
+        capsule.capsule_id = capsule.compute_id()
+        self.hub.publish_capsule(capsule)
+
+        # 创建 EvolutionEvent
+        event = EvolutionEvent(
+            event_id="",
+            gene_id=gene.gene_id,
+            capsule_id=capsule.capsule_id,
+            event_type="gene_applied",
+            trigger=", ".join(signals),
+            details={"outcome": outcome, "success": success},
+            author="evolution_engine",
+        )
+        event.event_id = event.compute_id()
+
+        # 组装 Bundle
+        bundle = StrategyBundle(
+            bundle_id="",
+            gene=gene,
+            capsule=capsule,
+            event=event,
+            overall_score=0.9 if success else 0.3,
+        )
+        bundle.bundle_id = bundle.compute_id()
+
+        # Gap 4: Persist Bundle to database
+        try:
+            conn = sqlite3.connect(self.hub.db_path)
+            conn.execute(
+                'INSERT OR REPLACE INTO bundles VALUES (?,?,?,?,?,?,?)',
+                (
+                    bundle.bundle_id,
+                    gene.gene_id,
+                    capsule.capsule_id,
+                    event.event_id,
+                    bundle.overall_score,
+                    False,
+                    None,
+                )
+            )
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            print(f"  Warning: Bundle persistence failed: {e}")
+
+        # Record EvolutionEvent to events table
+        try:
+            conn = sqlite3.connect(self.hub.db_path)
+            conn.execute(
+                'INSERT OR REPLACE INTO events VALUES (?,?,?,?,?,?,?,?,?)',
+                (
+                    event.event_id,
+                    event.gene_id,
+                    event.capsule_id,
+                    event.event_type,
+                    event.trigger,
+                    json.dumps(event.details, ensure_ascii=True),
+                    event.gdi_score,
+                    event.author,
+                    event.timestamp.isoformat(),
+                )
+            )
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            print(f"  Warning: Event persistence failed: {e}")
+
+        print(f"\n  Published Bundle: {bundle.bundle_id}")
+        print(f"    Gene: {gene.gene_id} ({gene.category})")
+        print(f"    Capsule: {capsule.capsule_id[:24]}...")
+        print(f"    Success: {success}")
+        print(f"    Persisted to DB: bundles + events")
+
+        return bundle
+
+    def evolve_cycle(self, signals: Optional[List[str]] = None) -> Optional[StrategyBundle]:
+        """
+        运行一次进化循环
+
+        1. 扫描信号 (或使用传入的信号)
+        2. 匹配 Gene
+        3. 应用 Gene strategy
+        4. 验证
+        5. 发布 Bundle
+        """
+        print("=" * 60)
+        print("EvoMap Strategy Evolution Cycle")
+        print("=" * 60)
+        print(f"Timestamp: {datetime.now().isoformat()}")
+
+        # 1. 扫描信号
+        if signals is None:
+            signals = self.scan_skill_signals()
+
+        print(f"\nSignals detected: {signals}")
+
+        if not signals:
+            print("No signals detected. Skipping evolution cycle.")
+            return None
+
+        # 2. 匹配 Gene
+        gene = self.match_gene(signals)
+        if gene is None:
+            print(f"No Gene matched for signals: {signals}")
+            return None
+
+        print(f"\nMatched Gene: {gene.gene_id}")
+        print(f"  Category: {gene.category}")
+        print(f"  Summary: {gene.summary}")
+
+        # 3. 应用 Gene
+        success, outcome = self.apply_gene(gene, signals)
+
+        # 4. 发布 Bundle
+        bundle = self.publish_bundle(gene, signals, success, outcome)
+
+        print("\n" + "=" * 60)
+        print(f"Evolution cycle {'SUCCESS' if success else 'FAILED'}")
+        print("=" * 60)
+
+        return bundle
+
+    def run_evolution(self, cycles: int = 1):
+        """运行多次进化循环"""
         print("=" * 80)
-        print("🚀 QuantClaw Factor Evolution Engine")
+        print("QuantClaw Strategy Evolution Engine (EvoMap Protocol)")
         print("=" * 80)
-        print(f"   Target: {generations} generations")
-        print(f"   Population: {population_size} per generation")
+        print(f"Target: {cycles} cycle(s)")
         print()
-        
-        all_new_genes = []
-        for gen in range(generations):
-            new_genes = self.evolve_generation(population_size)
-            all_new_genes.extend(new_genes)
-            print()
-        
+
+        results = []
+        for i in range(cycles):
+            print(f"\n--- Cycle {i + 1}/{cycles} ---")
+            bundle = self.evolve_cycle()
+            if bundle:
+                results.append(bundle)
+
+        print("\n" + "=" * 80)
+        print(f"Evolution Complete!")
+        print(f"  Cycles run: {cycles}")
+        print(f"  Bundles published: {len(results)}")
         print("=" * 80)
-        print(f"🎉 Evolution Complete!")
-        print(f"   Total new genes: {len(all_new_genes)}")
-        print(f"   Final pool size: {len(self.load_gene_pool())}")
-        print("=" * 80)
-        
-        return all_new_genes
+
+        return results
 
 
 def main():
-    """主函数 - 运行因子进化"""
-    engine = FactorEvolutionEngine()
-    
-    # 运行5代进化，每代生成10个新基因
-    new_genes = engine.run_evolution(generations=5, population_size=10)
-    
-    # 显示优秀基因
-    print("\n🏆 Top New Genes:")
-    print("-" * 80)
-    for i, gene in enumerate(new_genes[:10], 1):
-        print(f"{i}. {gene.name}")
-        print(f"   Formula: {gene.formula}")
-        print(f"   Gen: {gene.generation} | Parent: {gene.parent_gene_id}")
-        print()
+    """主函数 - 运行策略级进化"""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="QuantClaw Strategy Evolution Engine")
+    parser.add_argument("--once", action="store_true", help="Run one evolution cycle using live signals")
+    parser.add_argument("--demo", action="store_true", help="Run demo with mock signals")
+    parser.add_argument("--db", default=None, help="Database path (default: evolution_hub.db)")
+    parser.add_argument("--signals", nargs="*", help="Manual signals to inject")
+    args = parser.parse_args()
+
+    db_path = args.db or os.path.join(
+        os.path.dirname(__file__), "evolution_hub.db"
+    )
+
+    engine = StrategyEvolutionEngine(db_path=db_path)
+
+    if args.once:
+        # Run one cycle: scan real signals → match Gene → apply → publish
+        print("Running one evolution cycle with live signals...\n")
+        signals = args.signals if args.signals else None
+        bundle = engine.evolve_cycle(signals=signals)
+        if bundle:
+            print(f"\nBundle ID: {bundle.bundle_id}")
+            print(f"Gene: {bundle.gene.to_gep()['id']}")
+            print(f"Capsule success: {bundle.capsule.success}")
+        else:
+            print("\nNo bundle produced (no signals or no matching Gene).")
+    elif args.demo:
+        demo_signals = ["api_timeout", "data_stale"]
+        print(f"Demo: triggering evolution with signals {demo_signals}\n")
+        bundle = engine.evolve_cycle(signals=demo_signals)
+        if bundle:
+            print(f"\nBundle ID: {bundle.bundle_id}")
+            print(f"Gene: {bundle.gene.to_gep()['id']}")
+            print(f"Capsule success: {bundle.capsule.success}")
+    else:
+        parser.print_help()
 
 
 if __name__ == "__main__":

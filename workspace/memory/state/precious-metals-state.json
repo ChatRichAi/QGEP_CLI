@@ -1,14 +1,36 @@
 {
-  "timestamp": "2026-02-26T21:01:00+08:00",
-  "market": "precious-metals",
-  "xau": {
-    "price": 5173.15,
-    "change_8h_pct": -0.04
+  "timestamp": "2026-03-01T11:05:00+08:00",
+  "source": "Kitco",
+  "data_time": "2026-02-27T17:00:00-05:00",
+  "xau_usd": {
+    "bid": 5278.20,
+    "ask": 5280.20,
+    "change_usd": 94.30,
+    "change_pct": 1.82,
+    "high": 5281.90,
+    "low": 5166.50
   },
-  "xag": {
-    "price": 87.16,
-    "change_8h_pct": -0.45
+  "xag_usd": {
+    "bid": 93.66,
+    "ask": 93.91,
+    "change_usd": 5.50,
+    "change_pct": 6.23,
+    "high": 94.27,
+    "low": 87.75
   },
-  "gold_silver_ratio": 59.35,
-  "ratio_change_8h_pct": 0.41
+  "gold_silver_ratio": 56.35,
+  "alerts": [
+    {
+      "type": "extreme_move",
+      "asset": "XAG",
+      "message": "白银单日涨幅 +6.23%，突破 $90 关口",
+      "severity": "high"
+    },
+    {
+      "type": "ratio_extreme",
+      "message": "金银比 56.35 处于历史低位区间",
+      "severity": "medium"
+    }
+  ],
+  "next_check": "2026-03-01T21:00:00+08:00"
 }

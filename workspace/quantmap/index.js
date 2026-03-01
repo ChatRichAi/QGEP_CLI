@@ -2,225 +2,203 @@
 /**
  * QuantMap - Quantitative Strategy Evolution Network
  * 量化策略进化网络主入口
+ *
+ * EvoMap 协议对齐:
+ *   Gene  = 策略模板 (repair/optimize/innovate)
+ *   Capsule = Gene 执行后的验证结果
+ *   Skill = 交易策略 (workspace/skills/*)
+ *   Agent = 运行 Skill → 检测信号 → 应用 Gene → 发布 Capsule
  */
 
 const { QEPProtocol } = require('./src/qep/protocol');
-const { BacktestValidator } = require('./src/backtest/validator');
 const path = require('path');
+const fs = require('fs');
 
 class QuantMap {
   constructor(options = {}) {
     this.qep = new QEPProtocol(options.assetsDir || './assets/qep');
-    this.validator = new BacktestValidator(options.validation || {});
+    this.skillsDir = options.skillsDir || path.join(__dirname, '..', 'skills');
     this.generation = 0;
   }
 
   /**
-   * 运行进化循环
+   * 运行进化循环 (EvoMap 对齐)
+   *
+   * 旧逻辑 (已删除): 加载公式基因 → 回测 → 淘汰 → 交叉繁衍
+   * 新逻辑: 扫描 Skill 日志 → 匹配 Gene → 应用策略 → 产出 Capsule
    */
-  async evolve(options = {}) {
-    console.log('=' .repeat(60));
-    console.log('🧬 QuantMap Evolution Cycle');
-    console.log('=' .repeat(60));
+  async evolve() {
+    console.log('='.repeat(60));
+    console.log('QuantMap EvoMap Evolution Cycle');
+    console.log('='.repeat(60));
     console.log(`Generation: ${this.generation}`);
     console.log(`Timestamp: ${new Date().toISOString()}`);
     console.log();
 
-    // 1. 加载当前基因池
+    // 1. 加载 EvoMap Gene 池
     const genes = this.qep.loadGenes();
-    console.log(`📊 Current gene pool: ${genes.length} genes`);
+    console.log(`Gene pool: ${genes.length} genes (EvoMap v1.5.0)`);
 
     if (genes.length === 0) {
-      console.log('⚠️  Empty pool. Generating initial seeds...');
-      await this._generateInitialSeeds();
-      return;
+      console.log('Warning: No genes loaded. Check assets/qep/genes.json');
+      return { generation: this.generation, matched: 0, applied: 0 };
     }
 
-    // 2. 回测验证所有基因
-    console.log('\n🔬 Running backtest validation...');
-    const validated = [];
-    
+    // 按类别统计
+    const categories = {};
     for (const gene of genes) {
-      try {
-        const result = await this.validator.validate(gene);
-        
-        // 更新基因回测分数
-        gene.backtest_score = result.score || { sharpe: -999, max_drawdown: -999, win_rate: 0 };
-        gene.last_validated = new Date().toISOString();
-        gene.passed = result.passed;
-        
-        this.qep.storeGene(gene);
-        this.qep.recordBacktest(gene.id, result);
-        
-        if (result.passed) {
-          validated.push({ gene, result });
-          console.log(`  ✅ ${gene.name}: Sharpe ${result.score?.sharpe?.toFixed(2) || 'N/A'}`);
-        } else {
-          console.log(`  ❌ ${gene.name}: Sharpe ${result.score?.sharpe?.toFixed(2) || 'N/A'}`);
-        }
-      } catch (error) {
-        console.log(`  ⚠️  ${gene.name}: Validation error - ${error.message}`);
-        gene.backtest_score = { sharpe: -999, max_drawdown: -999, win_rate: 0 };
-        gene.passed = false;
-        this.qep.storeGene(gene);
-      }
+      const cat = gene.category || 'unknown';
+      categories[cat] = (categories[cat] || 0) + 1;
+    }
+    console.log(`  Categories: ${JSON.stringify(categories)}`);
+
+    // 2. 扫描 Skill 执行信号
+    console.log('\nScanning Skill signals...');
+    const signals = this._scanSkillSignals();
+    console.log(`  Detected signals: ${JSON.stringify(signals)}`);
+
+    if (signals.length === 0) {
+      console.log('  No signals detected. System healthy.');
+      this.generation++;
+      return { generation: this.generation, matched: 0, applied: 0 };
     }
 
-    console.log(`\n📈 Validation results: ${validated.length}/${genes.length} passed`);
+    // 3. 信号 → Gene 匹配
+    console.log('\nMatching signals to Genes...');
+    const matchedGenes = this._matchGenes(genes, signals);
+    console.log(`  Matched ${matchedGenes.length} Gene(s)`);
 
-    // 3. 淘汰表现差的基因（达尔文机制）
-    const survivalRate = 0.7;  // 70%存活率
-    const cutoffIndex = Math.floor(genes.length * survivalRate);
-    
-    // 按夏普比率排序
-    const sorted = genes.sort((a, b) => {
-      const scoreA = a.backtest_score?.sharpe || -999;
-      const scoreB = b.backtest_score?.sharpe || -999;
-      return scoreB - scoreA;
-    });
-    
-    const survivors = sorted.slice(0, cutoffIndex);
-    const eliminated = sorted.slice(cutoffIndex);
-    
-    console.log(`\n💀 Culling: ${eliminated.length} genes eliminated`);
-    eliminated.forEach(g => {
-      console.log(`   - ${g.name} (Sharpe: ${g.backtest_score?.sharpe?.toFixed(2) || 'N/A'})`);
-    });
+    // 4. 应用 Gene strategy + 产出 Capsule
+    let applied = 0;
+    for (const { gene, matchedSignals } of matchedGenes) {
+      console.log(`\n  Applying Gene: ${gene.id} (${gene.category})`);
+      console.log(`    Summary: ${gene.summary}`);
+      console.log(`    Matched signals: ${JSON.stringify(matchedSignals)}`);
 
-    // 4. 精英繁衍
-    const eliteCount = Math.max(2, Math.floor(survivors.length * 0.2));
-    const elites = survivors.slice(0, eliteCount);
-    
-    console.log(`\n💝 Breeding: Top ${elites.length} elites`);
-    
-    const newOffspring = [];
-    for (let i = 0; i < 5; i++) {  // 产生5个后代
-      const parents = this._selectParents(elites);
-      const child = this.qep.crossover(parents[0], parents[1]);
-      
-      // 验证后代
-      const childResult = await this.validator.validate(child);
-      if (childResult.passed) {
-        child.backtest_score = childResult.score;
-        this.qep.storeGene(child);
-        this.qep.storeImplementation(child.id, this._generateCode(child), 'py');
-        newOffspring.push(child);
-        console.log(`  ✅ ${child.name}: Sharpe ${childResult.score.sharpe.toFixed(2)}`);
+      // 打印 strategy 步骤
+      console.log('    Strategy:');
+      for (let i = 0; i < gene.strategy.length; i++) {
+        console.log(`      ${i + 1}. ${gene.strategy[i]}`);
       }
+
+      // 运行 validation
+      const validationPassed = this._runValidation(gene);
+
+      // 产出 Capsule
+      const capsule = {
+        type: 'Capsule',
+        gene_id: gene.id,
+        trigger: matchedSignals.join(', '),
+        outcome: validationPassed
+          ? `Gene ${gene.id} applied successfully`
+          : `Gene ${gene.id} validation failed`,
+        confidence: validationPassed ? 0.9 : 0.3,
+        success: validationPassed,
+        success_streak: validationPassed ? 1 : 0,
+        env_fingerprint: { node: process.version, platform: process.platform },
+        created_at: new Date().toISOString(),
+      };
+
+      this.qep.storeCapsule(capsule);
+      console.log(`    Capsule: ${validationPassed ? 'SUCCESS' : 'FAILED'}`);
+
+      if (validationPassed) applied++;
     }
-
-    console.log(`\n🌱 New offspring: ${newOffspring.length}`);
-
-    // 5. 保存幸存者
-    survivors.forEach(g => this.qep.storeGene(g));
 
     this.generation++;
 
-    // 6. 输出统计
-    const finalPool = this.qep.loadGenes();
+    // 5. 统计
     console.log('\n' + '='.repeat(60));
-    console.log('📊 Evolution Summary');
+    console.log('Evolution Summary');
     console.log('='.repeat(60));
-    console.log(`Survivors: ${survivors.length}`);
-    console.log(`Eliminated: ${eliminated.length}`);
-    console.log(`New offspring: ${newOffspring.length}`);
-    console.log(`Final pool: ${finalPool.length}`);
+    console.log(`Signals: ${signals.length}`);
+    console.log(`Genes matched: ${matchedGenes.length}`);
+    console.log(`Successfully applied: ${applied}`);
     console.log(`Generation: ${this.generation}`);
-    
+
     return {
       generation: this.generation,
-      survivors: survivors.length,
-      eliminated: eliminated.length,
-      offspring: newOffspring.length
+      signals: signals.length,
+      matched: matchedGenes.length,
+      applied,
     };
   }
 
   /**
-   * 生成初始种子
+   * 扫描 Skill 执行信号
    */
-  async _generateInitialSeeds() {
-    const seeds = [
-      {
-        id: 'g_momentum_rsi',
-        name: 'RSI Momentum',
-        formula: 'RSI(14) < 30',
-        parameters: { period: 14, threshold: 30 },
-        generation: 0
-      },
-      {
-        id: 'g_trend_sma',
-        name: 'SMA Trend',
-        formula: 'Close > SMA(20)',
-        parameters: { period: 20 },
-        generation: 0
-      },
-      {
-        id: 'g_volatility_bb',
-        name: 'Bollinger Squeeze',
-        formula: 'BB.width < BB.width.mean(20) * 0.4',
-        parameters: { period: 20, std: 2 },
-        generation: 0
-      }
-    ];
+  _scanSkillSignals() {
+    const signals = [];
 
-    for (const seed of seeds) {
-      this.qep.storeGene(seed);
-      console.log(`  🌱 ${seed.name}`);
+    if (!fs.existsSync(this.skillsDir)) return signals;
+
+    const skillDirs = fs.readdirSync(this.skillsDir).filter(name => {
+      const p = path.join(this.skillsDir, name);
+      return fs.statSync(p).isDirectory();
+    });
+
+    for (const skillName of skillDirs) {
+      const configPath = path.join(this.skillsDir, skillName, 'config.json');
+      if (!fs.existsSync(configPath)) continue;
+
+      try {
+        const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+
+        if (config.status === 'error') signals.push('skill_crash');
+        if (config.last_error) {
+          const err = config.last_error.toLowerCase();
+          if (err.includes('timeout')) signals.push('api_timeout');
+          if (err.includes('parse') || err.includes('json')) signals.push('parse_error');
+          if (err.includes('import')) signals.push('import_error');
+          if (err.includes('rate') && err.includes('limit')) signals.push('rate_limit');
+        }
+      } catch {
+        signals.push('parse_error');
+      }
     }
 
-    console.log(`\nGenerated ${seeds.length} initial seeds`);
+    return [...new Set(signals)];
   }
 
   /**
-   * 选择父母（轮盘赌选择）
+   * 信号 → Gene 匹配 (EvoMap 核心)
    */
-  _selectParents(elites) {
-    const shuffled = elites.sort(() => 0.5 - Math.random());
-    return [shuffled[0], shuffled[1]];
+  _matchGenes(genes, signals) {
+    const matched = [];
+    const signalSet = new Set(signals);
+
+    for (const gene of genes) {
+      const geneSignals = gene.signals_match || [];
+      const overlap = geneSignals.filter(s => signalSet.has(s));
+
+      if (overlap.length > 0) {
+        matched.push({ gene, matchedSignals: overlap, score: overlap.length });
+      }
+    }
+
+    // 按匹配度排序
+    matched.sort((a, b) => b.score - a.score);
+    return matched;
   }
 
   /**
-   * 生成Python代码实现
+   * 运行 Gene 的 validation 命令
    */
-  _generateCode(gene) {
-    return `
-import pandas as pd
-import numpy as np
-from talib import RSI, BBANDS, SMA
+  _runValidation(gene) {
+    const validationCmds = gene.validation || [];
+    if (validationCmds.length === 0) return true;
 
-def ${gene.id}_strategy(data):
-    """
-    ${gene.name}
-    Formula: ${gene.formula}
-    Generation: ${gene.generation}
-    """
-    signals = pd.Series(0, index=data.index)
-    
-    # Calculate indicators
-    rsi = RSI(data['Close'], timeperiod=${gene.parameters.period || 14})
-    sma = SMA(data['Close'], timeperiod=${gene.parameters.period || 20})
-    
-    # Generate signals
-    # TODO: Parse formula and implement logic
-    signals[rsi < 30] = 1   # Buy
-    signals[rsi > 70] = -1  # Sell
-    
-    return signals
-`;
+    const { execSync } = require('child_process');
+
+    for (const cmd of validationCmds) {
+      try {
+        execSync(cmd, { timeout: 30000, stdio: 'pipe' });
+      } catch {
+        return false;
+      }
+    }
+    return true;
   }
-}
-
-// CLI入口
-async function main() {
-  const quantmap = new QuantMap();
-  
-  const result = await quantmap.evolve();
-  
-  console.log('\n✅ Evolution cycle complete');
-}
-
-if (require.main === module) {
-  main().catch(console.error);
 }
 
 module.exports = { QuantMap };

@@ -1,0 +1,10 @@
+{
+  "skill": "crypto-ta-okx",
+  "signals": [
+    "dry_run"
+  ],
+  "success": true,
+  "timestamp": "2026-02-28T14:19:13.731501Z",
+  "duration_ms": 0,
+  "errors": []
+}

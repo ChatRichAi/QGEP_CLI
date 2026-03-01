@@ -1,0 +1,11 @@
+{
+  "skill": "crypto-ta-okx",
+  "success": true,
+  "output": "{\n  \"mode\": \"dry_run\",\n  \"skill\": \"crypto-ta-okx\",\n  \"params\": {},\n  \"summary\": \"Mock execution of crypto-ta-okx\",\n  \"confidence\": 0.5,\n  \"signals\": [\n    \"dry_run\",\n    \"mock_data\"\n  ],\n  \"key_levels\": {\n    \"support\": [],\n    \"resistance\": []\n  }\n}",
+  "signals": [
+    "dry_run"
+  ],
+  "errors": [],
+  "timestamp": "2026-02-28T14:15:13.772594Z",
+  "duration_ms": 0
+}

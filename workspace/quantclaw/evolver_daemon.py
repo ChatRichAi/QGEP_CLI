@@ -161,19 +161,20 @@ class EvolverDaemon:
         cursor = conn.cursor()
         cursor.execute("SELECT COUNT(*) FROM genes")
         pool_size = cursor.fetchone()[0]
-        cursor.execute("SELECT COUNT(DISTINCT formula) FROM genes")
+        cursor.execute("SELECT COUNT(DISTINCT category) FROM genes")
         unique_formula_count = cursor.fetchone()[0]
         cursor.execute("SELECT MAX(created_at) FROM genes")
         last_gene_ts = cursor.fetchone()[0]
         conn.close()
 
-        diversity = (unique_formula_count / pool_size) if pool_size else 0.0
+        diversity = (unique_formula_count / pool_size) if pool_size and pool_size > 0 else 0.0
         hours_since_new_gene = None
         if last_gene_ts:
             try:
-                last_dt = datetime.fromisoformat(last_gene_ts)
-                hours_since_new_gene = (now - last_dt).total_seconds() / 3600.0
-            except ValueError:
+                last_dt = datetime.fromisoformat(str(last_gene_ts))
+                delta = (now - last_dt).total_seconds()
+                hours_since_new_gene = delta / 3600.0 if delta >= 0 else None
+            except (ValueError, TypeError):
                 hours_since_new_gene = None
 
         return {
@@ -287,10 +288,23 @@ class EvolverDaemon:
                 continue
             try:
                 results = self.validator.validate_gene(gene, symbols=["AAPL"], start_date="2022-01-01", end_date="2024-12-31")
+                if not results:
+                    continue
                 validated += 1
-                if any(r.passed for r in results):
+                # Null-safe check: some results may have None for sharpe/passed
+                any_passed = False
+                for r in results:
+                    r_passed = getattr(r, 'passed', None)
+                    if r_passed is None:
+                        # Fallback: check sharpe_ratio > 0 if passed is None
+                        sharpe = getattr(r, 'sharpe_ratio', None)
+                        if sharpe is not None and sharpe > 0:
+                            any_passed = True
+                    elif r_passed:
+                        any_passed = True
+                if any_passed:
                     passed += 1
-                self._audit("validate_gene", {"passed": any(r.passed for r in results)}, gene_id=gene_id)
+                self._audit("validate_gene", {"passed": any_passed}, gene_id=gene_id)
             except Exception as exc:
                 self._log("error", "Validation error", gene_id=gene_id, error=str(exc))
 
@@ -305,9 +319,10 @@ class EvolverDaemon:
             capsule_id="system",
             event_type="daemon_cycle",
             trigger=cycle_data.get("intent", "unknown"),
-            test_data={
-                "cycle": cycle_data,
-                "validation": validation_data,
+            details={
+                "cycle_intent": cycle_data.get("intent", "unknown"),
+                "validation_passed": validation_data.get("passed", 0),
+                "validation_total": validation_data.get("validated", 0),
             },
             gdi_score=100.0 * validation_data.get("pass_rate", 0.0),
             author=self.agent_id,

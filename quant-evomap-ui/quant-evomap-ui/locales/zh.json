@@ -161,27 +161,26 @@
   },
   "evomap": {
     "title": "量化策略进化网络",
-    "topGenes": "表现最佳基因",
-    "evolutionLog": "进化日志",
+    "geneTemplates": "Gene 策略模板",
+    "tradingSkills": "交易策略 Skill",
+    "agents": "Agent 执行节点",
+    "stats": "生态统计",
     "resetView": "重置视图",
-    "runEvolution": "运行进化",
-    "gen": "代"
+    "refresh": "刷新数据"
   },
   "legend": {
-    "title": "基因类型",
-    "passed": "通过 (Sharpe > 1.0)",
-    "survived": "存活 (Sharpe > 0.5)",
-    "eliminated": "淘汰",
-    "newOffspring": "新后代"
+    "title": "EvoMap 节点类型",
+    "geneRepair": "Gene · 修复",
+    "geneOptimize": "Gene · 优化",
+    "geneInnovate": "Gene · 创新",
+    "skill": "Skill · 交易策略",
+    "agent": "Agent · 执行节点",
+    "capsule": "Capsule · 验证结果"
   },
   "tooltip": {
-    "formula": "公式",
-    "sharpe": "夏普比率",
-    "generation": "世代",
+    "type": "类型",
     "status": "状态",
-    "trustTier": "信任等级",
-    "passed": "✅ 已通过",
-    "failed": "❌ 未通过"
+    "tradingStrategy": "交易策略"
   },
   "language": {
     "switch": "English"

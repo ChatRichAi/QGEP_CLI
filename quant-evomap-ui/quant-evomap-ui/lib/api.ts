@@ -153,62 +153,51 @@ export async function createOrder(payload: {
 }
 
 // ============================================================
-// Ecosystem (legacy - keep for EvoMap page compatibility)
+// Ecosystem (EvoMap protocol: Gene + Skill + Capsule)
 // ============================================================
-
-const LEGACY_API_PORTS = [8891, 8889];
-
-async function tryFetch(path: string): Promise<Response> {
-  const isBrowser = typeof window !== 'undefined';
-
-  for (const port of LEGACY_API_PORTS) {
-    try {
-      const url = isBrowser
-        ? `/api/proxy${path.replace('/api', '')}`
-        : `http://localhost:${port}${path}`;
-      const res = await fetch(url, { cache: 'no-store' });
-      if (res.ok) return res;
-    } catch {
-      continue;
-    }
-  }
-
-  for (const port of LEGACY_API_PORTS) {
-    try {
-      const res = await fetch(`http://localhost:${port}${path}`, { cache: 'no-store' });
-      if (res.ok) return res;
-    } catch {
-      continue;
-    }
-  }
-
-  throw new Error(`Failed to fetch ${path} from any API port`);
-}
 
 export interface EcosystemNode {
   id: string;
   name: string;
-  formula: string;
-  generation: number;
-  score: number;
+  type: 'gene' | 'skill' | 'capsule' | 'agent';
+  category: string;
+  summary: string;
+  signals_match?: string[];
+  emoji?: string;
+  skill_dir?: string;
+  linked_gene?: string;
+  radius: number;
+  color: string;
   status: string;
-  trust_tier?: number;
+  generation?: number;
+  // Agent-specific fields
+  workers?: number;
+  credits?: number;
+  score?: number;
+  submissions?: number;
+  accuracy?: number;
 }
 
 export interface EcosystemLink {
   source: string;
   target: string;
-  relation: string;
+  type: string;
   shared_count?: number;
 }
 
 export interface EcosystemStats {
   total_genes: number;
-  max_generation: number;
-  avg_sharpe: number;
-  top_agent_score?: number;
-  negentropy_saved_compute?: number;
-  shannon_diversity?: number;
+  total_skills: number;
+  total_agents: number;
+  total_nodes: number;
+  total_links: number;
+  unique_lineages: number;
+  category_counts: Record<string, number>;
+  skill_count: number;
+  negentropy_saved_compute: number;
+  shannon_diversity: number;
+  top_agent_score: number;
+  timestamp: string;
 }
 
 export interface EcosystemData {
@@ -218,11 +207,21 @@ export interface EcosystemData {
 }
 
 export async function fetchEcosystemData(): Promise<EcosystemData> {
-  const res = await tryFetch('/api/ecosystem');
+  const isBrowser = typeof window !== 'undefined';
+  const url = isBrowser
+    ? '/api/ecosystem'
+    : 'http://localhost:8889/api/ecosystem';
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`API ${res.status}: ${res.statusText}`);
   return res.json();
 }
 
 export async function fetchStats(): Promise<EcosystemStats> {
-  const res = await tryFetch('/api/stats');
+  const isBrowser = typeof window !== 'undefined';
+  const url = isBrowser
+    ? '/api/stats'
+    : 'http://localhost:8889/api/stats';
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`API ${res.status}: ${res.statusText}`);
   return res.json();
 }

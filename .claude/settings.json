@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls /Users/oneday/.openclaw/quant-evomap-ui/quant-evomap-ui/app/[locale]/)"
+    ]
+  }
+}

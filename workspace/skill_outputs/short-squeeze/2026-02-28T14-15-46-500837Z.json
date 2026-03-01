@@ -1,0 +1,11 @@
+{
+  "skill": "short-squeeze",
+  "success": true,
+  "output": "{\n  \"mode\": \"dry_run\",\n  \"skill\": \"short-squeeze\",\n  \"params\": {},\n  \"summary\": \"Mock execution of short-squeeze\",\n  \"confidence\": 0.5,\n  \"signals\": [\n    \"dry_run\",\n    \"mock_data\"\n  ],\n  \"key_levels\": {\n    \"support\": [],\n    \"resistance\": []\n  }\n}",
+  "signals": [
+    "dry_run"
+  ],
+  "errors": [],
+  "timestamp": "2026-02-28T14:15:46.500837Z",
+  "duration_ms": 0
+}

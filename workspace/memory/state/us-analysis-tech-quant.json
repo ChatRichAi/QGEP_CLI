@@ -1,119 +1,144 @@
 {
-  "timestamp": "2025-03-02T04:30:00Z",
+  "timestamp": "2026-02-27T09:00:00Z",
   "analyst": "technical",
   "phase": 1,
   "symbol": "AMD",
   "technicalScore": {
-    "total": 26,
-    "priceStructure": 6,
-    "indicators": 6,
-    "multiTimeframe": 7,
-    "volumeConfirmation": 7
+    "total": 21,
+    "priceStructure": 5,
+    "indicators": 5,
+    "multiTimeframe": 5,
+    "volumeConfirmation": 6
   },
   "marketStructure": {
     "primaryTrend": "bullish",
     "trendStrength": 6,
     "structureType": "transitioning",
     "keyLevels": {
-      "strongResistance": [267.08, 250.0, 240.0],
-      "resistance": [220.0, 210.86, 209.77],
-      "support": [195.0, 185.0, 180.0],
-      "strongSupport": [165.0, 150.0, 140.0]
+      "strongResistance": [267.08, 250.00, 246.88],
+      "resistance": [218.82, 213.33, 210.86],
+      "support": [195.00, 186.12, 179.77],
+      "strongSupport": [160.00, 140.00, 108.12]
     }
   },
   "technicalSignals": [
     {
-      "signal": "价格从52周高点回调约24%，处于中期调整阶段",
+      "signal": "价格跌破MA20和MA50，短期和中期均线形成压力",
       "type": "bearish",
       "strength": 7,
       "timeframe": "daily",
       "reliability": "high"
     },
     {
-      "signal": "200日均线（约140-150区间）提供长期支撑，价格仍位于上方",
+      "signal": "MA200支撑有效，长期上升趋势未破坏",
       "type": "bullish",
       "strength": 6,
       "timeframe": "daily",
-      "reliability": "high"
-    },
-    {
-      "signal": "Beta=1.95，波动率显著高于市场，适合波段交易",
-      "type": "neutral",
-      "strength": 5,
-      "timeframe": "daily",
-      "reliability": "high"
-    },
-    {
-      "signal": "分析师目标价区间220-365，当前价203.68存在上行空间",
-      "type": "bullish",
-      "strength": 5,
-      "timeframe": "weekly",
       "reliability": "medium"
     },
     {
-      "signal": "近期AI合作消息（Meta、Nutanix）形成催化剂，但价格反应平淡，显示市场谨慎",
+      "signal": "MACD负值且Histogram为负，动能偏空",
+      "type": "bearish",
+      "strength": 6,
+      "timeframe": "daily",
+      "reliability": "medium"
+    },
+    {
+      "signal": "RSI 57处于中性区域，既无超买也无超卖",
       "type": "neutral",
       "strength": 4,
       "timeframe": "daily",
       "reliability": "medium"
+    },
+    {
+      "signal": "布林带中轨下方运行，偏弱势区间",
+      "type": "bearish",
+      "strength": 5,
+      "timeframe": "daily",
+      "reliability": "medium"
+    },
+    {
+      "signal": "2/24放量长阳(81M)，但次日未能突破，形成假突破形态",
+      "type": "bearish",
+      "strength": 6,
+      "timeframe": "daily",
+      "reliability": "high"
     }
   ],
   "multiTimeframeAlignment": {
     "weekly": "bullish",
-    "daily": "neutral",
+    "daily": "bearish",
     "fourHour": "bearish",
-    "alignmentScore": 5,
-    "resonanceLevel": "partial"
+    "alignmentScore": 3,
+    "resonanceLevel": "weak"
   },
   "quantFactors": {
-    "momentumRank": 65,
-    "relativeStrength": 6,
+    "momentumRank": 45,
+    "relativeStrength": 5,
     "volatilityRegime": "high",
     "volumeTrend": "neutral"
   },
   "keyFindings": [
-    "AMD当前处于中期调整阶段，从52周高点267.08回调约24%，价格在200美元附近寻求支撑",
-    "长期趋势仍为多头，周线级别维持上升结构，但日线级别动能减弱",
-    "关键阻力位：220（分析师最低目标价/心理关口）、240（Goldman目标价）、267（52周高点）",
-    "关键支撑位：195（短期支撑）、180-185（密集成交区）、150（200日均线附近）",
-    "Beta=1.95显示高波动性，适合技术型交易者波段操作",
-    "近期AI合作消息（Meta 60亿美元GPU订单、Nutanix合作）未显著推升股价，市场对AI半导体竞争格局存疑",
-    "分析师一致目标价290，隐含42%上行空间，但短期技术面偏空"
+    "AMD处于中长期上升趋势中的回调阶段，MA200($186.12)是关键的长期支撑",
+    "短期技术面偏空：价格低于MA20/MA50，MACD负值，位于布林带下半区",
+    "2/24放量反弹未能突破关键阻力$216-218区间，形成多头陷阱",
+    "RSI 57中性，未进入超卖区域，短期仍有下行空间",
+    "波动率偏高(ATR 4.95%)，日内波动剧烈，需注意仓位管理"
   ],
   "technicalRisks": [
-    "若跌破195支撑位，可能下探180-185密集成交区",
-    "日线级别动能转弱，MACD可能形成死叉",
-    "半导体板块整体承压（NVDAQ4财报后市场担忧），系统性风险",
-    "波动率处于高位，短期价格可能剧烈波动",
-    "若200日均线（约140-150）失守，长期上升趋势可能逆转"
+    "若跌破MA200($186.12)，可能引发更深回调至$160-170区间",
+    "周线级别若收低于$200，可能破坏中长期上升趋势结构",
+    "AI芯片竞争加剧可能带来估值重构风险",
+    "大盘科技股回调可能拖累AMD相对表现"
   ],
   "entryZones": [
     {
-      "zone": "180-195",
+      "zone": "$195-200",
       "type": "aggressive",
-      "invalidation": "收盘跌破175"
+      "invalidation": "日线收盘低于$190"
     },
     {
-      "zone": "195-205",
+      "zone": "$185-195",
       "type": "standard",
-      "invalidation": "收盘跌破190"
+      "invalidation": "日线收盘低于$180"
     },
     {
-      "zone": "165-180",
+      "zone": "$170-180",
       "type": "conservative",
-      "invalidation": "收盘跌破160"
+      "invalidation": "周线收盘低于$170"
     }
   ],
-  "priceData": {
-    "currentPrice": 203.68,
-    "previousClose": 210.86,
-    "dayRange": "201.46-209.77",
-    "fiftyTwoWeekRange": "76.48-267.08",
-    "ytdReturn": -4.89,
-    "oneYearReturn": 94.46,
-    "volume": 34802679,
-    "avgVolume": 35540640,
-    "beta": 1.95,
-    "marketCap": "332.082B"
+  "indicatorValues": {
+    "price": 203.68,
+    "ma20": 213.33,
+    "ma50": 218.82,
+    "ma200": 186.12,
+    "rsi14": 57.02,
+    "macd": -5.947,
+    "macdSignal": -5.623,
+    "macdHistogram": -0.325,
+    "bbUpper": 246.88,
+    "bbLower": 179.77,
+    "bbPosition": 35.6,
+    "atr14": 10.08,
+    "atrPercent": 4.95,
+    "52wHigh": 267.08,
+    "52wLow": 108.12,
+    "from52wHigh": -22.9,
+    "from52wLow": 88.4
+  },
+  "volumeAnalysis": {
+    "recentAvgVolume": 38000000,
+    "lastVolume": 35020470,
+    "volumeVsAvg": 0.92,
+    "volumeTrend": "declining",
+    "notableVolumeDays": [
+      {
+        "date": "02/24/2026",
+        "volume": 81367020,
+        "priceChange": "+8.77%",
+        "significance": "放量反弹但未能延续"
+      }
+    ]
   }
 }

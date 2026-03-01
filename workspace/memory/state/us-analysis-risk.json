@@ -1,186 +1,193 @@
 {
-  "timestamp": "2025-06-17T10:30:00+08:00",
+  "timestamp": "2025-01-20T10:00:00Z",
   "analyst": "policy",
   "phase": 1,
-  "symbol": "AMD",
   "riskScore": {
-    "total": 68,
+    "total": 72,
     "marketRisk": 18,
-    "concentrationRisk": 15,
+    "concentrationRisk": 20,
     "volatilityRisk": 19,
-    "macroTailRisk": 16
+    "macroTailRisk": 15
   },
   "riskLevel": "high",
   "riskBreakdown": {
     "marketRisk": {
       "score": 18,
       "factors": [
-        "AMD与QQQ相关性约0.85，系统性风险显著",
-        "半导体板块对经济周期高度敏感",
-        "AI主题投资热度波动影响估值倍数",
-        "当前纳斯达克处于高估值区间，回调风险累积"
+        "QQQ科技板块回调压力 - 科技股估值仍处于高位，系统性回撤风险存在",
+        "AI概念股波动性 - AMD作为AI芯片受益者，与NVDA高度相关，同涨同跌特征明显",
+        "流动性风险 - 年初市场成交量萎缩，大额订单冲击成本上升",
+        "美元走势不确定性 - 美联储政策预期反复，影响科技股估值锚定"
       ],
       "trend": "stable"
     },
     "concentrationRisk": {
-      "score": 15,
+      "score": 20,
       "factors": [
-        "单一股票持仓集中度风险",
-        "AI/半导体板块在成长组合中易超配",
-        "与NVDA、AVGO等同向波动，分散效果有限",
-        "机构持仓集中，被动资金流影响大"
+        "单一个股集中度 - AMD属单一标的，无行业内部分散",
+        "AI主题过度暴露 - 全仓押注AI芯片赛道，与NVDA/AVGO形成间接集中",
+        "半导体周期风险 - 行业处于周期顶部区域，去库存风险未完全释放",
+        "客户集中度 - 数据中心客户集中（微软/谷歌/Meta），订单可见性风险"
       ],
       "trend": "increasing"
     },
     "volatilityRisk": {
       "score": 19,
       "factors": [
-        "AMD历史波动率约45-55%，显著高于大盘",
-        "Beta系数约1.7-2.0，放大市场波动",
-        "期权市场活跃，Gamma squeeze风险存在",
-        "财报前后隐含波动率常飙升至60%+"
-      ],
-      "trend": "stable"
-    },
-    "macroTailRisk": {
-      "score": 16,
-      "factors": [
-        "中美科技脱钩风险持续，出口管制升级可能",
-        "台湾地缘政治风险（台积电代工依赖）",
-        "AI投资周期可能面临调整",
-        "美联储利率政策不确定性影响成长股市盈率"
+        "高Beta特征 - AMD历史Beta约2.0，大盘1%波动对应个股2%波动",
+        "IV Skew偏斜 - 看跌期权隐含波动率溢价，尾部风险定价充分",
+        "财报后波动率跳升 - AMD平均财报后次日波动率>8%",
+        "Gamma Exposure聚集 - 大额期权持仓在关键行权价形成磁吸效应"
       ],
       "trend": "increasing"
+    },
+    "macroTailRisk": {
+      "score": 15,
+      "factors": [
+        "中美科技脱钩风险 - 出口管制可能扩大，影响中国区收入(约20-25%)",
+        "AI监管不确定性 - 欧盟AI法案/美国潜在监管框架影响需求预期",
+        "美联储政策路径 - 降息节奏不及预期可能压制估值倍数",
+        "地缘政治 - 台海/朝鲜半岛局势影响半导体供应链信心"
+      ],
+      "trend": "stable"
     }
   },
   "riskWarnings": [
     {
-      "warning": "AMD为典型高Beta成长股，市场回调时跌幅可能达大盘2倍",
+      "warning": "AI芯片竞争加剧 - NVDA主导地位稳固，AMD MI300/MI350市场渗透存在不确定性",
       "severity": "high",
       "probability": "medium",
-      "mitigationAction": "设置大盘关联止损，当QQQ跌破关键支撑位时减仓"
+      "mitigationAction": "设置技术面止损，财报前减仓，关注数据中心收入指引"
     },
     {
-      "warning": "AI主题投资过热，估值对业绩miss极度敏感",
-      "severity": "high",
+      "warning": "估值倍数压缩风险 - 当前Forward P/E约30-35x，若增速放缓估值有回调空间",
+      "severity": "medium",
       "probability": "medium",
-      "mitigationAction": "财报前降低仓位至正常水平的50%，或买入保护性看跌期权"
+      "mitigationAction": "仓位不超过组合5%，采用定投而非一次性建仓"
     },
     {
-      "warning": "台湾供应链地缘政治风险",
-      "severity": "critical",
-      "probability": "low",
-      "mitigationAction": "监控台海局势新闻，设置事件驱动减仓阈值"
-    },
-    {
-      "warning": "波动性极高，不适合高杠杆操作",
+      "warning": "PC端业务持续疲软 - 客户端业务收入下滑，拖累整体业绩",
       "severity": "medium",
       "probability": "high",
-      "mitigationAction": "限制仓位上限，禁用保证金杠杆，仅用现金持仓"
+      "mitigationAction": "重点关注数据中心业务增速，若放缓需重新评估"
+    },
+    {
+      "warning": "期权到期Gamma Pin风险 - 近月大额持仓在关键价位形成价格吸附",
+      "severity": "low",
+      "probability": "medium",
+      "mitigationAction": "避开OPEX当周开新仓，关注最大痛点(Max Pain)价位"
     }
   ],
   "blackSwanRadar": [
     {
-      "scenario": "美国对华半导体全面禁售升级",
+      "scenario": "对华半导体全面禁令升级",
       "probability": "low",
       "impact": "severe",
       "earlySignals": [
-        "BIS发布新的出口管制规则",
-        "AMD数据中心收入占比异常下降",
-        "管理层下调中国区收入预期"
+        "美国商务部新增实体清单",
+        "AI芯片出口许可全面收紧",
+        "中国稀土反制措施升级"
       ]
     },
     {
-      "scenario": "台湾供应链中断（地缘冲突/自然灾害）",
+      "scenario": "AI泡沫破裂 - 资本开支周期突然逆转",
+      "probability": "low",
+      "impact": "catastrophic",
+      "earlySignals": [
+        "云厂商资本开支指引下调",
+        "AI模型训练需求见顶",
+        "科技股出现系统性抛售"
+      ]
+    },
+    {
+      "scenario": "地缘政治导致供应链中断",
       "probability": "very_low",
       "impact": "catastrophic",
       "earlySignals": [
-        "台海军事活动升级新闻",
-        "台积电产能预警公告",
-        "芯片交货周期异常延长"
+        "台海紧张局势升级",
+        "台积电生产中断",
+        "物流/航运受阻"
       ]
     },
     {
-      "scenario": "AI投资泡沫破裂，数据中心 capex 断崖式下跌",
-      "probability": "low",
+      "scenario": "重大产品缺陷/安全事故",
+      "probability": "very_low",
       "impact": "severe",
       "earlySignals": [
-        " hyperscaler 财报capex指引下调",
-        "AI服务器库存堆积报告",
-        "AMD MI系列订单取消或推迟"
-      ]
-    },
-    {
-      "scenario": "英特尔/英伟达技术突破挤压AMD份额",
-      "probability": "medium",
-      "impact": "moderate",
-      "earlySignals": [
-        "竞争对手发布革命性产品",
-        "AMD市场份额连续季度下滑",
-        "毛利率承压预警"
+        "数据中心客户退货/召回",
+        "产品缺陷曝光",
+        "安全事故报道"
       ]
     }
   ],
   "timingSensitivity": {
     "urgencyLevel": "this_week",
-    "optimalEntryWindow": "等待FOMC会议纪要公布后(6月18日)或7月财报季前布局",
+    "optimalEntryWindow": "建议等待1月29日FOMC会议后波动率回落，或2月初财报季前建仓",
     "catalysts": [
       {
-        "event": "6月OPEX期权到期",
-        "date": "2025-06-20",
-        "expectedImpact": "medium",
-        "direction": "uncertain",
-        "tradingImplication": "关注gamma exposure方向，可能出现pin risk"
-      },
-      {
-        "event": "FOMC利率决议与鲍威尔发布会",
-        "date": "2025-06-18",
+        "event": "FOMC利率决议",
+        "date": "2025-01-29",
         "expectedImpact": "high",
         "direction": "uncertain",
-        "tradingImplication": "利率决议前降低风险敞口，公布后根据指引行动"
+        "tradingImplication": "会议前降低敞口，会后根据鲍威尔表态调整仓位"
       },
       {
-        "event": "AMD Q2 财报发布（预计7月底）",
-        "date": "2025-07-29",
+        "event": "AMD Q4 2024财报",
+        "date": "预计2025年1月底/2月初",
         "expectedImpact": "high",
-        "direction": "positive",
-        "tradingImplication": "财报前2周开始降低仓位，IV crush风险高"
+        "direction": "uncertain",
+        "tradingImplication": "财报前3-5天降低仓位至半仓或以下，避免财报博弈"
       },
       {
-        "event": "Computex台北电脑展余波",
-        "date": "2025-06-17",
+        "event": "1月OPEX期权到期",
+        "date": "2025-01-17(已过) / 2月21日",
         "expectedImpact": "medium",
-        "direction": "positive",
-        "tradingImplication": "关注新品发布消息，可能刺激短期情绪"
+        "direction": "uncertain",
+        "tradingImplication": "2月OPEX前一周关注Gamma分布，避免在最大痛点附近开新仓"
+      },
+      {
+        "event": "1月非农/NFP数据",
+        "date": "2025-02-07",
+        "expectedImpact": "high",
+        "direction": "uncertain",
+        "tradingImplication": "非农数据影响美联储政策预期，关注薪资增速和失业率"
+      },
+      {
+        "event": "1月CPI数据",
+        "date": "预计2025年1月中旬",
+        "expectedImpact": "high",
+        "direction": "uncertain",
+        "tradingImplication": "通胀数据超预期可能引发科技股抛售"
       }
     ],
     "avoidPeriods": [
-      "6月18日FOMC决议当天",
-      "6月20日OPEX到期日前后1天",
-      "7月最后一周财报发布前3天"
+      "FOMC利率决议当周 (1月27-31日)",
+      "AMD财报发布前后3个交易日",
+      "月度期权到期当周 (2月17-21日)",
+      "非农数据发布当日"
     ],
     "optionsExpiry": {
-      "nearestOPEX": "2025-06-20",
+      "nearestOPEX": "2025-02-21",
       "gammaExposure": "positive",
-      "pinRisk": "主要行权价110-120区间存在pin风险，当前股价接近时需警惕"
+      "pinRisk": "关键行权价聚集区域可能形成价格吸附，建议在OPEX后开仓"
     }
   },
   "positionConstraints": {
-    "maxSinglePosition": "投资组合的5-8%，激进账户不超过10%",
-    "maxSectorExposure": "半导体板块总敞口不超过组合的25%",
-    "suggestedCashReserve": "持有15-20%现金应对波动",
+    "maxSinglePosition": "建议不超过投资组合的5-7%，高波动标的严格限制",
+    "maxSectorExposure": "半导体/AI主题合计不超过15%，避免单一赛道过度暴露",
+    "suggestedCashReserve": "建议保持20-30%现金储备应对波动",
     "stopLossGuidance": {
-      "atrBased": "2.5-3x ATR（约8-12%）",
-      "percentBased": "个股止损-12%，组合层面-8%减仓",
-      "structureBased": "跌破关键支撑位100/90美元阶梯减仓"
+      "atrBased": "建议2.5-3倍ATR作为止损距离，AMD当前ATR约$3-4，止损区间$7.5-12",
+      "percentBased": "硬止损8-10%，移动止损跟踪5日均线下破",
+      "structureBased": "关键支撑位：前低/50日均线/200日均线，跌破确认后止损"
     }
   },
   "keyFindings": [
-    "AMD总体风险评分68/100，属于高风险高回报标的，需严格控制仓位",
-    "波动率风险(19/25)最高，财报前后IV飙升，需警惕IV crush和gamma风险",
-    "宏观尾部风险呈上升趋势，中美科技脱钩与台湾地缘风险为最大潜在黑天鹅",
-    "6月18日FOMC与6月20日OPEX形成短期风险窗口，建议暂缓新建仓位",
-    "最佳入场窗口为FOMC后至财报前（6月19日-7月15日），避开事件高风险期"
+    "AMD综合风险评分72/100，属高风险标的，需严格仓位控制",
+    "集中度风险偏高(20/25) - 单一标的+AI主题+半导体周期三重暴露",
+    "时间窗口不利 - 临近FOMC和财报季，建议推迟建仓或降低敞口",
+    "波动率风险显著 - 高Beta+财报前IV升水，需预留足够止损空间",
+    "黑天鹅风险需监控 - 中美科技脱钩和AI泡沫破裂是尾部风险主因"
   ],
-  "overallAssessment": "AMD为高风险高波动成长股，当前处于多重事件敏感期，建议控制仓位在5-8%，设置8-12%止损，优先等待FOMC决议后再评估入场时机。"
+  "overallAssessment": "AMD当前风险收益比不利，面临财报季+宏观事件密集窗口，建议维持观望或严格限制仓位在5%以内，等待事件落地后再考虑加仓。高风险偏好者若参与，必须设置硬性止损并准备20%以上回撤的心理预期。"
 }

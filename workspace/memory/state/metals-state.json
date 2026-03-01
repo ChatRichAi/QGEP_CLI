@@ -1,32 +1,35 @@
 {
-  "timestamp": "2026-02-27T21:01:00+08:00",
+  "timestamp": "2026-02-28T09:09:00+08:00",
   "market": "precious_metals",
   "currency": "CNY",
   "unit": "gram",
   "assets": {
     "XAU": {
-      "price_cny_per_gram": 5196.30,
-      "price_usd_per_oz_est": 2845,
-      "trend": "consolidating_near_highs",
+      "price_cny_per_gram": 5280.20,
+      "change_24h_pct": 1.6,
+      "price_usd_per_oz_est": 2895,
+      "trend": "breaking_higher",
       "key_levels_cny": {
-        "support": [5100, 5000],
-        "resistance": [5300, 5400]
+        "support": [5200, 5100],
+        "resistance": [5350, 5400]
       }
     },
     "XAG": {
-      "price_cny_per_gram": 90.42,
-      "price_usd_per_oz_est": 31.40,
-      "trend": "mid_range",
+      "price_cny_per_gram": 93.91,
+      "change_24h_pct": 3.9,
+      "price_usd_per_oz_est": 32.60,
+      "trend": "strong_rally",
       "key_levels_cny": {
-        "support": [85, 80],
+        "support": [90, 85],
         "resistance": [95, 100]
       }
     }
   },
   "gold_silver_ratio": {
-    "current": 57.47,
-    "interpretation": "neutral",
-    "historical_context": "within_20yr_average"
+    "current": 56.23,
+    "prior": 57.47,
+    "change": -1.24,
+    "interpretation": "compressing_silver_outperforming"
   },
-  "next_check": "2026-02-28T09:00:00+08:00"
+  "next_check": "2026-03-01T09:00:00+08:00"
 }

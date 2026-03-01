@@ -1,0 +1,10 @@
+{
+  "skill": "macro-top-down",
+  "signals": [
+    "dry_run"
+  ],
+  "success": true,
+  "timestamp": "2026-02-28T14:15:46.499626Z",
+  "duration_ms": 0,
+  "errors": []
+}

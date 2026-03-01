@@ -309,35 +309,26 @@
     <div class="tooltip" id="tooltip"></div>
     
     <div class="legend">
-        <h4 data-i18n="geneTypes">Gene Types</h4>
+        <h4 data-i18n="geneCategories">Gene Categories</h4>
         <div class="legend-item">
-            <div class="legend-dot" style="background: #e94560;"></div>
-            <span data-i18n="strategyG3">Strategy (G3+)</span>
-        </div>
-        <div class="legend-item">
-            <div class="legend-dot" style="background: #0ea5e9;"></div>
-            <span data-i18n="factorG12">Factor (G1-G2)</span>
-        </div>
-        <div class="legend-item">
-            <div class="legend-dot" style="background: #10b981;"></div>
-            <span data-i18n="seedG0">Seed (G0)</span>
+            <div class="legend-dot" style="background: #ef4444;"></div>
+            <span data-i18n="catRepair">Repair</span>
         </div>
         <div class="legend-item">
             <div class="legend-dot" style="background: #f59e0b;"></div>
-            <span data-i18n="crossover">Crossover</span>
-        </div>
-        <h4 style="margin-top: 14px;" data-i18n="trustTier">Trust Tier</h4>
-        <div class="legend-item">
-            <div class="legend-dot" style="background: #cd7f32;"></div>
-            <span data-i18n="bronze">Bronze</span>
+            <span data-i18n="catOptimize">Optimize</span>
         </div>
         <div class="legend-item">
-            <div class="legend-dot" style="background: #c0c0c0;"></div>
-            <span data-i18n="silver">Silver</span>
+            <div class="legend-dot" style="background: #10b981;"></div>
+            <span data-i18n="catInnovate">Innovate</span>
         </div>
         <div class="legend-item">
-            <div class="legend-dot" style="background: #ffd700;"></div>
-            <span data-i18n="gold">Gold</span>
+            <div class="legend-dot" style="background: #0ea5e9; border-radius: 3px;"></div>
+            <span data-i18n="skill">Skill · 交易策略</span>
+        </div>
+        <div class="legend-item">
+            <div class="legend-dot" style="background: #8b5cf6;"></div>
+            <span data-i18n="capsule">Capsule</span>
         </div>
     </div>
     
@@ -354,26 +345,22 @@
                 live: 'LIVE - Auto Refresh',
                 genes: 'Genes',
                 relations: 'Relations',
-                lineages: 'Lineages',
+                lineages: 'Categories',
                 maxGen: 'Max Gen',
                 negentropy: 'Negentropy',
                 trust: 'Trust',
                 waiting: 'Waiting for data...',
-                geneTypes: 'Gene Types',
-                strategyG3: 'Strategy (G3+)',
-                factorG12: 'Factor (G1-G2)',
-                seedG0: 'Seed (G0)',
-                crossover: 'Crossover',
-                trustTier: 'Trust Tier',
-                bronze: 'Bronze',
-                silver: 'Silver',
-                gold: 'Gold',
+                geneCategories: 'Gene Categories',
+                catRepair: 'Repair',
+                catOptimize: 'Optimize',
+                catInnovate: 'Innovate',
+                capsule: 'Capsule',
                 refreshNow: 'Refresh Now',
                 pause: 'Pause',
                 resume: 'Resume',
                 type: 'Type',
-                generation: 'Generation',
-                formula: 'Formula',
+                category: 'Category',
+                summary: 'Summary',
                 lastUpdate: 'Last',
                 diversity: 'Diversity'
             },
@@ -382,26 +369,22 @@
                 live: '实时 - 自动刷新',
                 genes: '基因数',
                 relations: '关系数',
-                lineages: '血统',
+                lineages: '类别',
                 maxGen: '最大代数',
                 negentropy: '负熵',
                 trust: '信任度',
                 waiting: '等待数据...',
-                geneTypes: '基因类型',
-                strategyG3: '策略 (G3+)',
-                factorG12: '因子 (G1-G2)',
-                seedG0: '种子 (G0)',
-                crossover: '交叉',
-                trustTier: '信任等级',
-                bronze: '青铜',
-                silver: '白银',
-                gold: '黄金',
+                geneCategories: '基因类别',
+                catRepair: '修复',
+                catOptimize: '优化',
+                catInnovate: '创新',
+                capsule: '胶囊',
                 refreshNow: '立即刷新',
                 pause: '暂停',
                 resume: '继续',
                 type: '类型',
-                generation: '代数',
-                formula: '公式',
+                category: '类别',
+                summary: '描述',
                 lastUpdate: '更新',
                 diversity: '多样性'
             }
@@ -498,7 +481,8 @@
             console.log(`[Render] ${data.nodes.length} nodes, ${data.links.length} links`);
             
             // 更新统计
-            document.getElementById('stat-nodes').textContent = data.stats.total_genes;
+            const totalDisplay = (data.stats.total_genes || 0) + ' G / ' + (data.stats.total_skills || 0) + ' S';
+            document.getElementById('stat-nodes').textContent = totalDisplay;
             document.getElementById('stat-links').textContent = data.stats.total_links;
             document.getElementById('stat-lineages').textContent = data.stats.unique_lineages;
             
@@ -533,27 +517,33 @@
                 }
             });
             
-            // 创建力导向模拟
+            // 创建力导向模拟（Gene 强斥力 / Skill 弱斥力 / Gene→Skill 边距离短）
             simulation = d3.forceSimulation(data.nodes)
-                .force("link", d3.forceLink(data.links).id(d => d.id).distance(100))
-                .force("charge", d3.forceManyBody().strength(-400))
+                .force("link", d3.forceLink(data.links).id(d => d.id)
+                    .distance(d => d.type === 'applies_to' ? 90 : 160).strength(0.4))
+                .force("charge", d3.forceManyBody().strength(d => d.type === 'gene' ? -500 : -100))
                 .force("center", d3.forceCenter(width / 2, height / 2))
-                .force("collision", d3.forceCollide().radius(d => d.radius + 15));
+                .force("collision", d3.forceCollide().radius(d => (d.radius || 12) + 10));
             
             // 非首次加载时，直接停止模拟，不做任何动画
             if (!isFirstLoad) {
                 simulation.stop();
             }
             
+            // Gene icon mapping
+            const geneIcons = { repair: '🔧', optimize: '⚙️', innovate: '💡' };
+
             // 绘制连线
             const link = g.append("g")
                 .selectAll("line")
                 .data(data.links)
                 .join("line")
                 .attr("class", "link")
-                .attr("stroke", d => d.type === 'crossover' ? '#f59e0b' : '#64748b')
-                .attr("stroke-width", d => Math.min(1 + (d.shared_count || 1), 6));
-            
+                .attr("stroke", d => d.type === 'applies_to' ? '#0ea5e9' : '#64748b')
+                .attr("stroke-width", d => d.type === 'applies_to' ? 0.8 : Math.min(1 + (d.shared_count || 1), 4))
+                .attr("stroke-opacity", d => d.type === 'applies_to' ? 0.3 : 0.5)
+                .attr("stroke-dasharray", d => d.type === 'applies_to' ? '4,3' : null);
+
             // 绘制节点
             const node = g.append("g")
                 .selectAll("g")
@@ -564,40 +554,68 @@
                     .on("start", dragstarted)
                     .on("drag", dragged)
                     .on("end", dragended));
-            
-            // 节点圆形
-            node.append("circle")
-                .attr("r", d => d.radius)
-                .attr("fill", d => d.color)
-                .attr("stroke", d => getTrustTier(d).color)
-                .attr("stroke-width", 2)
-                .style("filter", d => d.generation > 5 ? "drop-shadow(0 0 10px " + d.color + ")" : null);
-            
-            // 节点标签
-            node.append("text")
+
+            // Skill → 圆角矩形；Gene/Capsule → 圆形
+            node.each(function(d) {
+                const el = d3.select(this);
+                if (d.type === 'skill') {
+                    el.append("rect")
+                        .attr("x", -18).attr("y", -9)
+                        .attr("width", 36).attr("height", 18)
+                        .attr("rx", 5)
+                        .attr("fill", d.color || '#0ea5e9')
+                        .attr("stroke", "rgba(255,255,255,0.15)")
+                        .attr("stroke-width", 1);
+                    el.append("text")
+                        .text(d.emoji || '📊')
+                        .attr("text-anchor", "middle").attr("y", 5)
+                        .attr("font-size", "11px");
+                } else {
+                    el.append("circle")
+                        .attr("r", d.radius || 14)
+                        .attr("fill", d.color || '#6366f1')
+                        .attr("stroke", d.type === 'gene' ? 'rgba(255,255,255,0.25)' : getTrustTier(d).color)
+                        .attr("stroke-width", 2)
+                        .style("filter", d.category === 'innovate'
+                            ? "drop-shadow(0 0 8px rgba(16,185,129,0.6))" : null);
+                    el.append("text")
+                        .text(geneIcons[d.category] || (d.type === 'capsule' ? '💊' : ''))
+                        .attr("text-anchor", "middle").attr("y", 5)
+                        .attr("font-size", d.type === 'gene' ? "13px" : "9px");
+                }
+            });
+
+            // 标签：Gene 显示，Skill 不显示（太密集）
+            node.filter(d => d.type === 'gene').append("text")
                 .text(d => d.name)
                 .attr("x", 0)
-                .attr("y", d => d.radius + 15)
+                .attr("y", d => (d.radius || 14) + 15)
                 .attr("text-anchor", "middle")
                 .attr("font-size", "10px")
                 .attr("fill", "#ccd6f6");
-            
+
             // 悬停事件
             node.on("mouseover", function(event, d) {
-                const trustTier = getTrustTier(d);
                 const t = i18n[currentLang];
-                const trustName = currentLang === 'zh' 
-                    ? (trustTier.name === 'Gold' ? '黄金' : trustTier.name === 'Silver' ? '白银' : '青铜')
-                    : trustTier.name;
-                tooltip.style("opacity", 1)
-                    .html(`
-                        <strong>${d.name}</strong><br/>
-                        ${t.type}: ${d.type}<br/>
-                        ${t.trust}: ${trustName}<br/>
-                        ${t.generation}: ${d.generation}<br/>
-                        ${t.formula}: ${d.formula || 'N/A'}<br/>
-                        ID: ${d.id.substring(0, 8)}...
-                    `)
+                let html = '';
+                if (d.type === 'gene') {
+                    const signals = (d.signals_match || []).join(', ') || '—';
+                    html = `<strong>${geneIcons[d.category]||''} ${d.name}</strong><br/>
+                        类型: Gene · ${d.category}<br/>
+                        Signals: ${signals}<br/>
+                        ${t.summary}: ${d.summary || ''}`;
+                } else if (d.type === 'skill') {
+                    html = `<strong>${d.emoji||'📊'} ${d.name}</strong><br/>
+                        类型: Skill · 交易策略<br/>
+                        ${t.summary}: ${d.summary || ''}`;
+                } else if (d.type === 'capsule') {
+                    html = `<strong>💊 Capsule</strong><br/>
+                        状态: ${d.status}<br/>
+                        ${t.summary}: ${d.summary || ''}`;
+                } else {
+                    html = `<strong>${d.name}</strong><br/>${t.category}: ${d.category || d.type}`;
+                }
+                tooltip.style("opacity", 1).html(html)
                     .style("left", (event.pageX + 10) + "px")
                     .style("top", (event.pageY - 10) + "px");
             })

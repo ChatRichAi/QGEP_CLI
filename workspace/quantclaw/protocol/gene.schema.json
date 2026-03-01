@@ -1,134 +1,82 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://quantclaw.local/protocol/gene.schema.json",
-  "title": "Quant-GEP Gene",
+  "title": "EvoMap Gene v1.5.0",
+  "description": "EvoMap-aligned Gene schema: reusable strategy template (repair/optimize/innovate)",
   "type": "object",
   "required": [
-    "gene_id",
-    "name",
-    "formula",
-    "parameters",
-    "generation",
-    "lineage",
-    "validation",
-    "meta"
+    "type",
+    "schema_version",
+    "id",
+    "category",
+    "signals_match",
+    "summary",
+    "strategy",
+    "constraints",
+    "validation"
   ],
   "properties": {
-    "gene_id": {
+    "type": {
       "type": "string",
-      "minLength": 4
+      "const": "Gene"
     },
-    "name": {
+    "schema_version": {
       "type": "string",
-      "minLength": 1
+      "const": "1.5.0"
     },
-    "description": {
-      "type": "string"
-    },
-    "formula": {
+    "id": {
       "type": "string",
-      "minLength": 1
+      "minLength": 4,
+      "pattern": "^gene_"
     },
-    "parameters": {
+    "category": {
+      "type": "string",
+      "enum": ["repair", "optimize", "innovate"]
+    },
+    "signals_match": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 10
+    },
+    "preconditions": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "strategy": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1,
+      "description": "Ordered execution steps"
+    },
+    "constraints": {
       "type": "object",
-      "additionalProperties": {
-        "type": [
-          "number",
-          "string",
-          "boolean"
-        ]
-      }
-    },
-    "generation": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "lineage": {
-      "type": "object",
-      "required": [
-        "parent_ids",
-        "mutation_type"
-      ],
       "properties": {
-        "parent_ids": {
+        "max_files": { "type": "integer", "minimum": 1 },
+        "forbidden_paths": {
           "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "mutation_type": {
-          "type": "string"
+          "items": { "type": "string" }
         }
       },
-      "additionalProperties": true
+      "required": ["max_files", "forbidden_paths"]
     },
     "validation": {
-      "type": "object",
-      "required": [
-        "status",
-        "sharpe_ratio",
-        "max_drawdown",
-        "win_rate",
-        "test_symbols"
-      ],
-      "properties": {
-        "status": {
-          "type": "string",
-          "enum": [
-            "pending",
-            "validated",
-            "rejected"
-          ]
-        },
-        "sharpe_ratio": {
-          "type": "number"
-        },
-        "max_drawdown": {
-          "type": "number"
-        },
-        "win_rate": {
-          "type": "number"
-        },
-        "test_symbols": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "test_period": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": true
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1,
+      "description": "Verification commands to run after applying the Gene"
     },
-    "meta": {
-      "type": "object",
-      "required": [
-        "author",
-        "created_at",
-        "source"
-      ],
-      "properties": {
-        "author": {
-          "type": "string"
-        },
-        "created_at": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "source": {
-          "type": "string",
-          "enum": [
-            "seed_discovery",
-            "crossover",
-            "mutation",
-            "paper",
-            "manual",
-            "unknown"
-          ]
-        }
-      },
-      "additionalProperties": true
+    "epigenetic_marks": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "asset_id": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "Content-addressed ID: sha256:<hex>"
     }
   },
   "additionalProperties": false

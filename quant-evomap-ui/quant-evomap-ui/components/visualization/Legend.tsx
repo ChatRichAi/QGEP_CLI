@@ -3,10 +3,12 @@
 import { useTranslations } from 'next-intl';
 
 const legendItems = [
-  { color: '#10b981', key: 'passed' },
-  { color: '#667eea', key: 'survived' },
-  { color: '#ef4444', key: 'eliminated' },
-  { color: '#f59e0b', key: 'newOffspring' },
+  { color: '#ef4444', key: 'geneRepair', shape: 'circle' },
+  { color: '#f59e0b', key: 'geneOptimize', shape: 'circle' },
+  { color: '#10b981', key: 'geneInnovate', shape: 'circle' },
+  { color: '#0ea5e9', key: 'skill', shape: 'rect' },
+  { color: '#f59e0b', key: 'agent', shape: 'ring' },
+  { color: '#8b5cf6', key: 'capsule', shape: 'circle' },
 ];
 
 export default function Legend() {
@@ -20,9 +22,14 @@ export default function Legend() {
       {legendItems.map((item) => (
         <div key={item.key} className="flex items-center gap-2.5 my-2 text-xs text-white/70">
           <div
-            className="w-3 h-3 rounded-full"
+            className={
+              item.shape === 'rect' ? 'w-4 h-2.5 rounded-sm'
+              : item.shape === 'ring' ? 'w-3 h-3 rounded-full'
+              : 'w-3 h-3 rounded-full'
+            }
             style={{
-              backgroundColor: item.color,
+              backgroundColor: item.shape === 'ring' ? 'transparent' : item.color,
+              border: item.shape === 'ring' ? `2px solid ${item.color}` : 'none',
               boxShadow: `0 0 6px ${item.color}60`,
             }}
           />

@@ -1,6 +1,9 @@
 /**
  * QEP - Quant Evolution Protocol
- * 量化策略进化协议
+ * 量化策略进化协议 - 对齐 EvoMap v1.5.0
+ *
+ * Gene  = 策略模板 (repair/optimize/innovate)
+ * Capsule = Gene 执行验证结果
  */
 
 const fs = require('fs');
@@ -10,146 +13,147 @@ class QEPProtocol {
   constructor(baseDir = './assets/qep') {
     this.baseDir = baseDir;
     this.genesFile = path.join(baseDir, 'genes.json');
-    this.backtestsFile = path.join(baseDir, 'backtests.jsonl');
-    this.implDir = path.join(baseDir, 'implementations');
-    
+    this.capsulesFile = path.join(baseDir, 'capsules.jsonl');
+    this.eventsFile = path.join(baseDir, 'events.jsonl');
+
     this._ensureDirs();
   }
 
   _ensureDirs() {
-    [this.baseDir, this.implDir].forEach(dir => {
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    });
+    if (!fs.existsSync(this.baseDir)) {
+      fs.mkdirSync(this.baseDir, { recursive: true });
+    }
+  }
+
+  // ==================== Gene 管理 ====================
+
+  /**
+   * 加载所有 Gene (EvoMap v1.5.0 格式)
+   */
+  loadGenes() {
+    if (!fs.existsSync(this.genesFile)) return [];
+    const data = fs.readFileSync(this.genesFile, 'utf8');
+    if (!data.trim()) return [];
+
+    const parsed = JSON.parse(data);
+
+    // 支持 { version, genes: [...] } 和 [...] 两种格式
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed.genes && Array.isArray(parsed.genes)) return parsed.genes;
+    return [];
   }
 
   /**
-   * 存储策略基因
+   * 存储/更新 Gene
    */
   storeGene(gene) {
-    const genes = this._loadGenes();
-    
-    // 检查是否已存在
+    const data = this._loadGenesRaw();
+    const genes = data.genes || [];
+
     const existingIndex = genes.findIndex(g => g.id === gene.id);
     if (existingIndex >= 0) {
       genes[existingIndex] = gene;
     } else {
       genes.push(gene);
     }
-    
-    this._saveGenes(genes);
+
+    data.genes = genes;
+    this._saveGenesRaw(data);
     return gene;
   }
 
   /**
-   * 加载所有基因
+   * 按信号匹配 Gene (EvoMap 核心)
    */
-  loadGenes() {
-    return this._loadGenes();
-  }
+  matchGenes(signals) {
+    const genes = this.loadGenes();
+    const signalSet = new Set(signals);
+    const matched = [];
 
-  /**
-   * 存储代码实现
-   */
-  storeImplementation(geneId, code, language = 'python') {
-    const fileName = `${geneId}.${language}`;
-    const filePath = path.join(this.implDir, fileName);
-    fs.writeFileSync(filePath, code);
-    return filePath;
-  }
-
-  /**
-   * 加载代码实现
-   */
-  loadImplementation(geneId) {
-    const extensions = ['py', 'js'];
-    for (const ext of extensions) {
-      const filePath = path.join(this.implDir, `${geneId}.${ext}`);
-      if (fs.existsSync(filePath)) {
-        return {
-          code: fs.readFileSync(filePath, 'utf8'),
-          language: ext,
-          path: filePath
-        };
+    for (const gene of genes) {
+      const geneSignals = gene.signals_match || [];
+      const overlap = geneSignals.filter(s => signalSet.has(s));
+      if (overlap.length > 0) {
+        matched.push({ gene, matchedSignals: overlap, score: overlap.length });
       }
     }
-    return null;
+
+    matched.sort((a, b) => b.score - a.score);
+    return matched;
   }
 
+  // ==================== Capsule 管理 ====================
+
   /**
-   * 记录回测结果
+   * 存储 Capsule (追加到 capsules.jsonl)
    */
-  recordBacktest(geneId, result) {
+  storeCapsule(capsule) {
     const record = {
-      timestamp: new Date().toISOString(),
-      gene_id: geneId,
-      sharpe: result.sharpe,
-      max_drawdown: result.max_drawdown,
-      win_rate: result.win_rate,
-      annual_return: result.annual_return,
-      markets: result.markets,
-      passed: result.sharpe > 1.0 && result.max_drawdown > -0.20
+      ...capsule,
+      stored_at: new Date().toISOString(),
     };
-    
-    fs.appendFileSync(this.backtestsFile, JSON.stringify(record) + '\n');
+    fs.appendFileSync(this.capsulesFile, JSON.stringify(record) + '\n');
     return record;
   }
 
   /**
-   * 获取基因的回测历史
+   * 加载所有 Capsule
    */
-  getBacktestHistory(geneId) {
-    if (!fs.existsSync(this.backtestsFile)) return [];
-    
-    const lines = fs.readFileSync(this.backtestsFile, 'utf8').trim().split('\n');
+  loadCapsules() {
+    if (!fs.existsSync(this.capsulesFile)) return [];
+    const lines = fs.readFileSync(this.capsulesFile, 'utf8').trim().split('\n');
+    return lines
+      .filter(line => line.trim())
+      .map(line => JSON.parse(line));
+  }
+
+  /**
+   * 获取指定 Gene 的所有 Capsule
+   */
+  getCapsulesByGene(geneId) {
+    return this.loadCapsules().filter(c => c.gene_id === geneId);
+  }
+
+  // ==================== Event 管理 ====================
+
+  /**
+   * 记录进化事件
+   */
+  recordEvent(event) {
+    const record = {
+      ...event,
+      stored_at: new Date().toISOString(),
+    };
+    fs.appendFileSync(this.eventsFile, JSON.stringify(record) + '\n');
+    return record;
+  }
+
+  /**
+   * 获取事件历史
+   */
+  getEventHistory(geneId) {
+    if (!fs.existsSync(this.eventsFile)) return [];
+    const lines = fs.readFileSync(this.eventsFile, 'utf8').trim().split('\n');
     return lines
       .filter(line => line.trim())
       .map(line => JSON.parse(line))
-      .filter(record => record.gene_id === geneId);
+      .filter(record => !geneId || record.gene_id === geneId);
   }
 
-  /**
-   * 获取高绩效基因（夏普>1.0）
-   */
-  getHighPerformanceGenes(minSharpe = 1.0) {
-    const genes = this._loadGenes();
-    return genes.filter(g => {
-      const score = g.backtest_score;
-      return score && score.sharpe >= minSharpe;
-    });
+  // ==================== 内部方法 ====================
+
+  _loadGenesRaw() {
+    if (!fs.existsSync(this.genesFile)) return { version: 1, genes: [] };
+    const raw = fs.readFileSync(this.genesFile, 'utf8');
+    if (!raw.trim()) return { version: 1, genes: [] };
+
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return { version: 1, genes: parsed };
+    return parsed;
   }
 
-  /**
-   * 创建基因交叉（繁衍）
-   */
-  crossover(parent1, parent2) {
-    const childId = `g_cross_${Date.now()}`;
-    
-    // 简单交叉：合并两个公式
-    const formula = `(${parent1.formula}) AND (${parent2.formula})`;
-    
-    // 合并参数
-    const parameters = { ...parent1.parameters, ...parent2.parameters };
-    
-    return {
-      id: childId,
-      name: `${parent1.name}_x_${parent2.name}`,
-      formula: formula,
-      parameters: parameters,
-      generation: Math.max(parent1.generation, parent2.generation) + 1,
-      parent_ids: [parent1.id, parent2.id],
-      created_at: new Date().toISOString(),
-      source: 'crossover'
-    };
-  }
-
-  _loadGenes() {
-    if (!fs.existsSync(this.genesFile)) return [];
-    const data = fs.readFileSync(this.genesFile, 'utf8');
-    return data.trim() ? JSON.parse(data) : [];
-  }
-
-  _saveGenes(genes) {
-    fs.writeFileSync(this.genesFile, JSON.stringify(genes, null, 2));
+  _saveGenesRaw(data) {
+    fs.writeFileSync(this.genesFile, JSON.stringify(data, null, 2));
   }
 }
 

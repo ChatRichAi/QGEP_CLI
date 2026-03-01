@@ -1,14 +1,19 @@
-export function getNodeColor(score: number): string {
-  if (score > 1.0) return '#10b981'; // Green - passed
-  if (score > 0.5) return '#6366f1'; // Purple - survived
-  if (score < 0) return '#ef4444'; // Red - eliminated
-  return '#f59e0b'; // Orange - new
+// EvoMap category colors
+const CATEGORY_COLORS: Record<string, string> = {
+  repair: '#ef4444',
+  optimize: '#f59e0b',
+  innovate: '#10b981',
+  skill: '#0ea5e9',
+  capsule: '#8b5cf6',
+  agent: '#f59e0b',
+};
+
+export function getNodeColor(category: string): string {
+  return CATEGORY_COLORS[category] || '#6366f1';
 }
 
-export function getTrustTierColor(tier: number): string {
-  if (tier >= 3) return '#ffd700'; // Gold
-  if (tier >= 2) return '#c0c0c0'; // Silver
-  return '#cd7f32'; // Bronze
+export function getCategoryBorderColor(category: string): string {
+  return CATEGORY_COLORS[category] || 'rgba(255,255,255,0.15)';
 }
 
 export function formatNumber(value: number | undefined | null): string {

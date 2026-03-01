@@ -1,0 +1,10 @@
+{
+  "skill": "weekly-briefing",
+  "signals": [
+    "api_timeout",
+    "low_confidence"
+  ],
+  "success": false,
+  "timestamp": "2026-02-28T14:19:13.732747Z",
+  "details": {}
+}

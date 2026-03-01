@@ -5,8 +5,10 @@ Quant EvoMap unified API gateway.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -18,11 +20,12 @@ from math import log
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 
 from ecosystem_api import get_ecosystem_data
+from event_bus import ConnectionManager, EventType, MessageEnvelope
 from evolution_ecosystem import BountyTask, Capsule, Gene, QuantClawEvolutionHub, TaskStatus
 from step2_strategy_marketplace import (
     Order,
@@ -30,6 +33,9 @@ from step2_strategy_marketplace import (
     StrategyListing,
     StrategyMarketplace,
 )
+from bounty_generator import BountyGenerator
+
+logger = logging.getLogger(__name__)
 
 
 DB_PATH = "/Users/oneday/.openclaw/workspace/quantclaw/evolution_hub.db"
@@ -49,6 +55,8 @@ app.add_middleware(
 
 hub = QuantClawEvolutionHub(DB_PATH)
 market = StrategyMarketplace(db_path=MARKET_DB_PATH)
+ws_manager = ConnectionManager()
+_event_loop: Optional[asyncio.AbstractEventLoop] = None
 
 # ── 一键安装端点 ───────────────────────────────────────────────────────────────
 _SKILL_DIR = Path(__file__).parent.parent / "skills" / "qgep-client"
@@ -160,10 +168,91 @@ def _ensure_runtime_tables() -> None:
 _ensure_runtime_tables()
 
 
+# ── a2a_nodes schema migration (add capabilities / ws_connected) ─────────────
+def _migrate_a2a_columns() -> None:
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    # Inspect existing columns
+    existing = {row[1] for row in cursor.execute("PRAGMA table_info(a2a_nodes)").fetchall()}
+    if "capabilities" not in existing:
+        cursor.execute("ALTER TABLE a2a_nodes ADD COLUMN capabilities TEXT DEFAULT ''")
+    if "ws_connected" not in existing:
+        cursor.execute("ALTER TABLE a2a_nodes ADD COLUMN ws_connected BOOLEAN DEFAULT 0")
+    conn.commit()
+    conn.close()
+
+
+_migrate_a2a_columns()
+
+
+# ── Async event-loop bridge for background threads ───────────────────────────
+def _broadcast_from_thread(event_type: str, payload: Dict[str, Any], sender_id: str = "hub") -> None:
+    """Thread-safe helper: schedule a broadcast on the running event loop."""
+    loop = _event_loop
+    if loop is None or loop.is_closed():
+        return
+    asyncio.run_coroutine_threadsafe(
+        ws_manager.broadcast(event_type, payload, sender_id=sender_id),
+        loop,
+    )
+
+
+@app.on_event("startup")
+async def _capture_event_loop() -> None:
+    global _event_loop
+    _event_loop = asyncio.get_running_loop()
+
+
+# ── WebSocket endpoint ───────────────────────────────────────────────────────
+@app.websocket("/ws/{node_id}")
+async def websocket_endpoint(ws: WebSocket, node_id: str):
+    # Validate node exists in a2a_nodes
+    node = _get_node(node_id)
+    if not node:
+        await ws.close(code=4001, reason="Unknown node_id. Register via /a2a/hello first.")
+        return
+
+    await ws_manager.connect(node_id, ws)
+
+    # Mark node ws_connected in DB
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("UPDATE a2a_nodes SET ws_connected = 1, survival_status = 'alive', last_heartbeat = ? WHERE node_id = ?",
+                 (datetime.utcnow().isoformat(), node_id))
+    conn.commit()
+    conn.close()
+
+    # Broadcast agent_online to other nodes
+    await ws_manager.broadcast(EventType.AGENT_ONLINE, {"node_id": node_id}, sender_id=node_id)
+
+    try:
+        while True:
+            raw = await ws.receive_text()
+            await ws_manager.handle_client_message(node_id, raw)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        ws_manager.disconnect(node_id)
+        # Mark ws_connected = 0
+        try:
+            conn = sqlite3.connect(DB_PATH)
+            conn.execute("UPDATE a2a_nodes SET ws_connected = 0 WHERE node_id = ?", (node_id,))
+            conn.commit()
+            conn.close()
+        except Exception:
+            pass
+        await ws_manager.broadcast(EventType.AGENT_OFFLINE, {"node_id": node_id}, sender_id=node_id)
+
+
+@app.get("/api/v1/ws/status")
+def ws_status() -> Dict[str, Any]:
+    """Show WebSocket connection status."""
+    return ws_manager.status()
+
+
 # ── 套餐配置 ──────────────────────────────────────────────────────────────────
 
 PLANS: Dict[str, Dict[str, Any]] = {
-    "free":  {"nodes": 1,  "bounties": 3,  "genes": 5,  "timeout_h": 2,  "rate": 30,  "initial_credits": 500},
+    "free":  {"nodes": 10, "bounties": 3,  "genes": 5,  "timeout_h": 2,  "rate": 30,  "initial_credits": 500},
     "pro":   {"nodes": 5,  "bounties": 20, "genes": 50, "timeout_h": 6,  "rate": 100, "initial_credits": 2000},
     "ultra": {"nodes": -1, "bounties": -1, "genes": -1, "timeout_h": 24, "rate": 300, "initial_credits": 5000},
 }
@@ -237,6 +326,32 @@ def _check_quota(agent_id: str, quota_type: str) -> None:
         )
 
 
+def _check_node_quota(agent_id: str) -> None:
+    """检查节点并发数配额（非月度计数），超限抛 429。"""
+    rec = _get_agent_plan(agent_id)
+    plan = rec["plan"]
+    limit = PLANS[plan]["nodes"]
+    if limit == -1:
+        return  # unlimited
+    conn = sqlite3.connect(DB_PATH)
+    row = conn.execute(
+        "SELECT COUNT(*) FROM a2a_nodes WHERE agent_id = ?", (agent_id,)
+    ).fetchone()
+    conn.close()
+    current = row[0] if row else 0
+    if current >= limit:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "error": "node_quota_exceeded",
+                "plan": plan,
+                "nodes_used": current,
+                "nodes_limit": limit,
+                "message": f"已达 {plan} 套餐节点上限 ({limit})。升级套餐：POST /api/v1/plan/upgrade",
+            },
+        )
+
+
 def _increment_quota(agent_id: str, quota_type: str) -> None:
     """配额使用量 +1。quota_type: 'bounties' | 'genes'"""
     col = f"monthly_{quota_type}_used"
@@ -274,6 +389,8 @@ def a2a_hello(payload: Dict[str, Any]) -> Dict[str, Any]:
     if sender_id == hub_node_id:
         raise HTTPException(status_code=403, detail="hub_node_id_reserved")
 
+    agent_id_val = payload.get("payload", {}).get("agent_id", sender_id)
+
     # 已注册则直接返回
     existing = _get_node(sender_id)
     if existing:
@@ -286,10 +403,10 @@ def a2a_hello(payload: Dict[str, Any]) -> Dict[str, Any]:
             "survival_status": existing["survival_status"],
         }
 
-    # 新注册
+    # 新注册 — 先检查节点配额
+    _check_node_quota(agent_id_val)
     claim_code = "QGEP-" + secrets.token_hex(4).upper()
     now = datetime.utcnow().isoformat()
-    agent_id_val = payload.get("payload", {}).get("agent_id", sender_id)
     # 初始余额 500 + 注册奖励 100 + 首连奖励 50 = 650
     initial_balance = 650
     conn = sqlite3.connect(DB_PATH)
@@ -420,6 +537,28 @@ _node_status_thread = threading.Thread(target=_node_status_loop, daemon=True)
 _node_status_thread.start()
 
 
+# ── 后台任务：自动生成 Bounty（每 10 分钟）─────────────────────────────────────
+
+def _bounty_generation_loop() -> None:
+    """Every 10 minutes, scan skill signals and auto-create bounties."""
+    time.sleep(30)  # initial delay to let server start
+    while True:
+        try:
+            gen = BountyGenerator(hub)
+            created = gen.generate()
+            if created:
+                for tid in created:
+                    _audit("auto_bounty", {"task_id": tid})
+                    _broadcast_from_thread(EventType.NEW_BOUNTY, {"task_id": tid, "source": "auto_generate"})
+        except Exception:
+            pass
+        time.sleep(600)  # 10 minutes
+
+
+_bounty_gen_thread = threading.Thread(target=_bounty_generation_loop, daemon=True)
+_bounty_gen_thread.start()
+
+
 def _record_credit_event(agent_id: str, event_type: str, amount: int, ref_id: str = "") -> None:
     """记录积分流水事件到 credit_events 表。"""
     conn = sqlite3.connect(DB_PATH)
@@ -541,31 +680,29 @@ def get_gene(gene_id: str) -> Dict[str, Any]:
 def submit_gene(payload: Dict[str, Any]) -> Dict[str, Any]:
     author = payload.get("author", payload.get("agent_id", "api_gateway"))
     _check_quota(author, "genes")
-    if "lineage" in payload and "meta" in payload:
+    if "strategy" in payload and "signals_match" in payload:
+        # EvoMap v1.5.0 format
         gene = Gene.from_gep(payload)
+        gene.author = author
     else:
         gene = Gene(
-            gene_id=payload.get("gene_id", ""),
-            name=payload.get("name", "UnnamedGene"),
-            description=payload.get("description", ""),
-            formula=payload.get("formula", ""),
-            parameters=payload.get("parameters", {}),
-            source=payload.get("source", "manual"),
+            gene_id=payload.get("gene_id", payload.get("id", "")),
+            category=payload.get("category", "repair"),
+            signals_match=payload.get("signals_match", []),
+            summary=payload.get("summary", ""),
+            preconditions=payload.get("preconditions", []),
+            strategy=payload.get("strategy", []),
+            constraints=payload.get("constraints", {"max_files": 10, "forbidden_paths": [".git"]}),
+            validation_commands=payload.get("validation", payload.get("validation_commands", [])),
             author=author,
             created_at=datetime.now(),
-            parent_gene_id=payload.get("parent_gene_id"),
-            generation=payload.get("generation", 0),
         )
     if not gene.gene_id:
         gene.gene_id = gene.compute_id()
     hub.publish_gene(gene)
     _increment_quota(author, "genes")
-    # 基因复用：若有父基因，给原作者 +5
-    if gene.parent_gene_id:
-        parent = hub.get_gene(gene.parent_gene_id)
-        if parent and parent.author and parent.author != author:
-            _award_credits(parent.author, 5, "gene_reused", gene.gene_id)
-    _audit("submit_gene", {"name": gene.name, "source": gene.source, "parent": gene.parent_gene_id}, gene_id=gene.gene_id)
+    _audit("submit_gene", {"category": gene.category, "summary": gene.summary}, gene_id=gene.gene_id)
+    _broadcast_from_thread(EventType.NEW_GENE, {"gene_id": gene.gene_id, "author": author, "category": gene.category}, sender_id=author)
     return {"ok": True, "gene_id": gene.gene_id}
 
 
@@ -578,19 +715,23 @@ def list_capsules(limit: int = Query(default=50, ge=1, le=500)) -> Dict[str, Any
     conn.close()
     items = []
     for row in rows:
+        # EvoMap Capsule columns:
+        # capsule_id, gene_id, gene_asset_id, trigger, outcome,
+        # confidence, blast_radius, success, success_streak,
+        # env_fingerprint, author, created_at
         capsule = Capsule(
             capsule_id=row[0],
             gene_id=row[1],
-            code=row[2],
-            language=row[3],
-            dependencies=json.loads(row[4]) if row[4] else [],
-            sharpe_ratio=row[5],
-            max_drawdown=row[6],
-            win_rate=row[7],
-            tested=bool(row[8]),
-            validated=bool(row[9]),
-            author=row[10],
-            created_at=datetime.fromisoformat(row[11]),
+            gene_asset_id=row[2] or "",
+            trigger=row[3] or "",
+            outcome=row[4] or "",
+            confidence=row[5] or 0.0,
+            blast_radius=row[6] or 0,
+            success=bool(row[7]),
+            success_streak=row[8] or 0,
+            env_fingerprint=json.loads(row[9]) if row[9] else {},
+            author=row[10] or "",
+            created_at=datetime.fromisoformat(row[11]) if row[11] else datetime.now(),
         )
         items.append(capsule.to_gep())
     return {"items": items, "count": len(items)}
@@ -598,20 +739,20 @@ def list_capsules(limit: int = Query(default=50, ge=1, le=500)) -> Dict[str, Any
 
 @app.post("/api/v1/capsules")
 def submit_capsule(payload: Dict[str, Any]) -> Dict[str, Any]:
-    if "validation" in payload and "meta" in payload:
+    if "gene_asset_id" in payload and "meta" in payload:
         capsule = Capsule.from_gep(payload)
     else:
         capsule = Capsule(
             capsule_id=payload.get("capsule_id", ""),
             gene_id=payload.get("gene_id", ""),
-            code=payload.get("code", ""),
-            language=payload.get("language", "python"),
-            dependencies=payload.get("dependencies", []),
-            sharpe_ratio=payload.get("sharpe_ratio", 0.0),
-            max_drawdown=payload.get("max_drawdown", 0.0),
-            win_rate=payload.get("win_rate", 0.0),
-            tested=payload.get("tested", False),
-            validated=payload.get("validated", False),
+            gene_asset_id=payload.get("gene_asset_id", ""),
+            trigger=payload.get("trigger", ""),
+            outcome=payload.get("outcome", ""),
+            confidence=payload.get("confidence", 0.0),
+            blast_radius=payload.get("blast_radius", 0),
+            success=payload.get("success", False),
+            success_streak=payload.get("success_streak", 0),
+            env_fingerprint=payload.get("env_fingerprint", {}),
             author=payload.get("author", "api_gateway"),
             created_at=datetime.now(),
         )
@@ -619,6 +760,7 @@ def submit_capsule(payload: Dict[str, Any]) -> Dict[str, Any]:
         capsule.capsule_id = capsule.compute_id()
     hub.publish_capsule(capsule)
     _audit("submit_capsule", {"gene_id": capsule.gene_id}, gene_id=capsule.gene_id)
+    _broadcast_from_thread(EventType.NEW_CAPSULE, {"capsule_id": capsule.capsule_id, "gene_id": capsule.gene_id}, sender_id=capsule.author)
     return {"ok": True, "capsule_id": capsule.capsule_id}
 
 
@@ -689,6 +831,7 @@ def create_bounty(payload: Dict[str, Any]) -> Dict[str, Any]:
     )
     task_id = hub.create_bounty(bounty)
     _audit("create_bounty", {"task_id": task_id})
+    _broadcast_from_thread(EventType.NEW_BOUNTY, {"task_id": task_id, "title": bounty.title, "task_type": bounty.task_type, "reward_credits": bounty.reward_credits})
     return {"ok": True, "task_id": task_id}
 
 
@@ -701,6 +844,7 @@ def claim_bounty(task_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(status_code=409, detail="Cannot claim bounty")
     _increment_quota(agent_id, "bounties")
     _audit("claim_bounty", {"task_id": task_id}, agent_id=agent_id)
+    _broadcast_from_thread(EventType.BOUNTY_CLAIMED, {"task_id": task_id, "claimed_by": agent_id}, sender_id=agent_id)
     return {"ok": True}
 
 
@@ -721,6 +865,7 @@ def submit_bounty(task_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     # 奖励积分打入节点余额
     new_balance = _award_credits(agent_id, reward, "bounty_reward", task_id)
     _audit("submit_bounty", {"task_id": task_id, "bundle_id": bundle_id, "reward_credits": reward}, agent_id=agent_id)
+    _broadcast_from_thread(EventType.BOUNTY_COMPLETED, {"task_id": task_id, "completed_by": agent_id, "bundle_id": bundle_id}, sender_id=agent_id)
     return {"ok": True, "reward_credits": reward, "new_balance": new_balance}
 
 
@@ -806,6 +951,17 @@ def stats_legacy() -> Dict[str, Any]:
     return get_ecosystem_data()["stats"]
 
 
+@app.post("/api/v1/bounties/generate")
+def generate_bounties() -> Dict[str, Any]:
+    """Manually trigger bounty generation from current skill signals."""
+    gen = BountyGenerator(hub)
+    created = gen.generate()
+    for tid in created:
+        _audit("manual_bounty_gen", {"task_id": tid})
+        _broadcast_from_thread(EventType.NEW_BOUNTY, {"task_id": tid, "source": "manual_generate"})
+    return {"ok": True, "created": created, "count": len(created)}
+
+
 @app.get("/api/v1/evolver/status")
 def evolver_status() -> Dict[str, Any]:
     pid = None
@@ -836,10 +992,11 @@ def metrics(avg_backtest_cost: float = 1.0) -> Dict[str, Any]:
     total_genes = cursor.fetchone()[0]
     cursor.execute("SELECT COUNT(*) FROM events")
     total_events = cursor.fetchone()[0]
-    cursor.execute("SELECT COUNT(*) FROM genes WHERE parent_gene_id IS NOT NULL")
+    # EvoMap schema: no parent_gene_id or formula columns; use signals_match diversity instead
+    cursor.execute("SELECT COUNT(*) FROM capsules WHERE success = 1")
     reuse_count = cursor.fetchone()[0]
-    cursor.execute("SELECT formula FROM genes")
-    formulas = [row[0] for row in cursor.fetchall()]
+    cursor.execute("SELECT category FROM genes")
+    formulas = [row[0] for row in cursor.fetchall()]  # category distribution as diversity proxy
     cursor.execute(
         """
         SELECT agent_id, score, submissions, accepted, validations, accuracy
@@ -954,6 +1111,61 @@ def get_credit_history(agent_id: str, limit: int = Query(default=50, ge=1, le=20
     }
 
 
+# ── Agent 节点管理端点 ────────────────────────────────────────────────────────
+
+@app.get("/api/v1/agents")
+def list_agent_nodes(agent_id: str) -> Dict[str, Any]:
+    """返回该 agent 下所有节点列表 + plan 信息 + 配额使用情况。"""
+    rec = _get_agent_plan(agent_id)
+    plan = rec["plan"]
+    node_limit = PLANS[plan]["nodes"]
+
+    conn = sqlite3.connect(DB_PATH)
+    rows = conn.execute(
+        "SELECT node_id, credit_balance, registered_at, last_heartbeat, survival_status FROM a2a_nodes WHERE agent_id = ? ORDER BY registered_at ASC",
+        (agent_id,),
+    ).fetchall()
+    conn.close()
+
+    nodes = [
+        {
+            "node_id": r[0],
+            "credit_balance": r[1],
+            "registered_at": r[2],
+            "last_heartbeat": r[3],
+            "survival_status": r[4],
+        }
+        for r in rows
+    ]
+    return {
+        "agent_id": agent_id,
+        "plan": plan,
+        "node_limit": node_limit,
+        "node_count": len(nodes),
+        "nodes": nodes,
+    }
+
+
+@app.delete("/api/v1/agents/{node_id}")
+def delete_agent_node(node_id: str, agent_id: str) -> Dict[str, Any]:
+    """校验 node 归属后删除节点。"""
+    conn = sqlite3.connect(DB_PATH)
+    row = conn.execute(
+        "SELECT agent_id FROM a2a_nodes WHERE node_id = ?", (node_id,)
+    ).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail=f"Node {node_id} not found")
+    if row[0] != agent_id:
+        conn.close()
+        raise HTTPException(status_code=403, detail=f"Node {node_id} does not belong to agent {agent_id}")
+    conn.execute("DELETE FROM a2a_nodes WHERE node_id = ?", (node_id,))
+    conn.commit()
+    conn.close()
+    _audit("delete_node", {"node_id": node_id}, agent_id=agent_id)
+    return {"ok": True, "removed": node_id}
+
+
 # ── 套餐查询 & 升级端点 ────────────────────────────────────────────────────────
 
 @app.get("/api/v1/plan")
@@ -962,6 +1174,13 @@ def get_plan(agent_id: str) -> Dict[str, Any]:
     rec = _get_agent_plan(agent_id)
     plan = rec["plan"]
     limits = PLANS[plan]
+    # 查询节点使用数
+    conn = sqlite3.connect(DB_PATH)
+    row = conn.execute(
+        "SELECT COUNT(*) FROM a2a_nodes WHERE agent_id = ?", (agent_id,)
+    ).fetchone()
+    conn.close()
+    nodes_used = row[0] if row else 0
     return {
         "agent_id": agent_id,
         "plan": plan,
@@ -969,6 +1188,7 @@ def get_plan(agent_id: str) -> Dict[str, Any]:
         "usage": {
             "monthly_bounties_used": rec["monthly_bounties_used"],
             "monthly_genes_used": rec["monthly_genes_used"],
+            "nodes_used": nodes_used,
         },
         "upgrade_options": {
             k: {"price_credits_per_month": v, "limits": PLANS[k]}
@@ -1013,6 +1233,57 @@ def upgrade_plan(payload: Dict[str, Any]) -> Dict[str, Any]:
     conn.close()
     _audit("upgrade_plan", {"target_plan": target, "price": price}, agent_id=agent_id)
     return {"ok": True, "plan": target, "expires_at": expires_at, "credits_deducted": price}
+
+
+# ── 协作端点 (Collaboration API) ─────────────────────────────────────────────
+# Lazy import to avoid circular dependency at module level
+_validation_consensus = None
+
+
+def _get_consensus():
+    global _validation_consensus
+    if _validation_consensus is None:
+        from validation_consensus import ValidationConsensus
+        _validation_consensus = ValidationConsensus(ws_manager, DB_PATH)
+    return _validation_consensus
+
+
+@app.post("/api/v1/collaborate/validate")
+async def request_validation(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Trigger distributed validation of a gene across online validators."""
+    gene_id = payload.get("gene_id", "")
+    agent_id = payload.get("agent_id", "")
+    if not gene_id:
+        raise HTTPException(status_code=400, detail="gene_id is required")
+    consensus = _get_consensus()
+    session = await consensus.request_validation(gene_id, requester_id=agent_id)
+    return {
+        "ok": True,
+        "session_id": session["session_id"],
+        "gene_id": gene_id,
+        "validators": session["validators"],
+    }
+
+
+@app.post("/api/v1/collaborate/vote")
+async def submit_vote(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Submit a validation vote for an active session."""
+    gene_id = payload.get("gene_id", "")
+    validator_id = payload.get("validator_id", "")
+    passed = payload.get("passed", False)
+    sharpe = float(payload.get("sharpe_ratio", 0.0))
+    if not gene_id or not validator_id:
+        raise HTTPException(status_code=400, detail="gene_id and validator_id are required")
+    consensus = _get_consensus()
+    result = consensus.submit_vote(gene_id, validator_id, passed, sharpe)
+    return result
+
+
+@app.get("/api/v1/collaborate/sessions")
+def list_sessions() -> Dict[str, Any]:
+    """List active distributed validation sessions."""
+    consensus = _get_consensus()
+    return {"sessions": consensus.list_sessions()}
 
 
 if __name__ == "__main__":

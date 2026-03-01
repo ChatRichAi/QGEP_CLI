@@ -1,34 +1,32 @@
 {
-  "timestamp": "2026-02-27T20:01:00+08:00",
-  "market": "crypto",
+  "timestamp": "2026-03-01T04:01:00+08:00",
+  "market": "Crypto",
   "assets": {
-    "BTC": {
-      "price": 66044.7,
-      "trend": "bearish_bias",
-      "key_levels": {
-        "resistance": [66500, 68200, 70000],
-        "support": [65970, 65000, 64000]
-      },
-      "volatility": "elevated",
-      "momentum": "negative",
-      "alert": "watch_65970_support"
+    "BTC-USD": {
+      "price": 66365.60,
+      "change_5p": 0.76,
+      "change_10p": -1.83,
+      "sma5": 64933.94,
+      "sma10": 65583.75,
+      "trend": "neutral",
+      "volatility": "expanding",
+      "resistance": 68713.60,
+      "support": 63030.50,
+      "momentum": "neutral"
     },
-    "ETH": {
-      "price": 1959.86,
-      "trend": "bearish",
-      "key_levels": {
-        "resistance": [2000, 2045, 2080],
-        "support": [1954, 1920, 1850]
-      },
-      "volatility": "elevated",
-      "momentum": "negative",
-      "alert": "watch_1950_support"
+    "ETH-USD": {
+      "price": 1947.48,
+      "change_5p": 0.93,
+      "change_10p": -4.78,
+      "sma5": 1900.16,
+      "sma10": 1929.48,
+      "trend": "neutral",
+      "volatility": "expanding",
+      "resistance": 2083.28,
+      "support": 1835.86,
+      "momentum": "neutral"
     }
   },
-  "cross_asset": {
-    "correlation": "high",
-    "relative_strength": "BTC_outperforming_ETH",
-    "sentiment": "risk_off"
-  },
-  "next_check": "2026-02-28T00:01:00+08:00"
+  "alerts": [],
+  "next_check": "2026-03-01T08:00:00+08:00"
 }
